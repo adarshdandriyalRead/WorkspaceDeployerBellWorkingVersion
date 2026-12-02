@@ -1,0 +1,4 @@
+<apex:page controller="WD_OAuthCallbackCtrl" action="{!complete}" showHeader="false" lightningStylesheets="true">
+    <apex:pageMessages />
+    <p>Returning to Workspace Deployer…</p>
+</apex:page>

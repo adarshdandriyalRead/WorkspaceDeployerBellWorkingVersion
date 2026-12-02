@@ -1,0 +1,131 @@
+<template>
+    <section role="dialog" aria-modal="true" aria-labelledby="wd-dec-title" class="slds-modal slds-fade-in-open slds-modal_large">
+        <div class="slds-modal__container ctx-container">
+            <header class="ctx-head">
+                <button class="ctx-x" type="button" title="Close" aria-label="Close" onclick={close}>×</button>
+                <div class="ctx-head-icon"><lightning-icon icon-name="utility:merge" size="small" variant="inverse"></lightning-icon></div>
+                <div class="ctx-head-text">
+                    <h2 id="wd-dec-title" class="ctx-title">Deploy Product Decomposition Rules</h2>
+                    <p class="ctx-sub">Copy, align or remove product decomposition rules and their enrichment rules between orgs.</p>
+                </div>
+                <div class="ctx-route">
+                    <span class="ctx-chip"><span class="ctx-chip-lbl">Source</span>{sourceAlias}</span>
+                    <lightning-icon icon-name="utility:forward" size="x-small" class="ctx-route-arrow"></lightning-icon>
+                    <span class="ctx-chip ctx-chip_target"><span class="ctx-chip-lbl">Target</span>{targetAlias}</span>
+                </div>
+            </header>
+
+            <div class="slds-modal__content ctx-body">
+                <template if:true={busy}>
+                    <div class="ctx-overlay" role="status">
+                        <lightning-spinner alternative-text="Working" size="medium"></lightning-spinner>
+                        <p class="ctx-overlay-label">{busyLabel}</p>
+                    </div>
+                </template>
+
+                <template if:true={errorText}>
+                    <div class="ctx-alert" role="alert"><lightning-icon icon-name="utility:error" size="x-small" variant="error"></lightning-icon><span>{errorText}</span></div>
+                </template>
+
+                <template if:false={confirming}>
+                    <div class="ctx-steps">
+                        <div class="ctx-card">
+                            <div class="ctx-card-head"><span class="ctx-step">1</span><h3>What do you want to do?</h3></div>
+                            <div class="ctx-tiles" role="radiogroup" aria-label="Action">
+                                <template for:each={modeTiles} for:item="tile">
+                                    <button key={tile.value} type="button" role="radio" aria-checked={tile.selected} class={tile.className} data-value={tile.value} onclick={handleModeTile} disabled={busy}>
+                                        <lightning-icon icon-name={tile.icon} size="small" class="ctx-tile-icon"></lightning-icon>
+                                        <span class="ctx-tile-text">
+                                            <span class="ctx-tile-title">{tile.label}</span>
+                                            <span class="ctx-tile-desc">{tile.text}</span>
+                                        </span>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+
+                        <div class="ctx-card">
+                            <div class="ctx-card-head"><span class="ctx-step">2</span><h3>Decomposition rules</h3></div>
+                            <p class="ctx-attn-text">{stepTwoText}</p>
+                            <div class="ctx-check-row">
+                                <lightning-button variant="brand" label="Next: check target" icon-name="utility:search" onclick={handleCheck} disabled={busy}></lightning-button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <template if:true={hasSession}>
+                        <div class="ctx-results">
+                            <div class="ctx-stats">
+                                <template for:each={statTiles} for:item="stat">
+                                    <div key={stat.key} class={stat.className}>
+                                        <span class="ctx-num">{stat.value}</span>
+                                        <span class="ctx-lbl">{stat.label}</span>
+                                    </div>
+                                </template>
+                                <p class="ctx-summary">{summary}</p>
+                            </div>
+
+                            <template if:true={hasRows}>
+                                <div class="ctx-toolbar">
+                                    <lightning-button-group>
+                                        <lightning-button label="Select all" icon-name="utility:multi_select_checkbox" onclick={selectAll} disabled={busy}></lightning-button>
+                                        <lightning-button label="Clear" icon-name="utility:clear" onclick={clearSelection} disabled={busy}></lightning-button>
+                                    </lightning-button-group>
+                                    <lightning-input class="ctx-search" type="search" label="Filter rules" variant="label-hidden" placeholder="Filter by rule, product or note" value={filterText} onchange={handleFilter}></lightning-input>
+                                    <lightning-input class="ctx-held" type="toggle" label="Show held rows" checked={showHeld} onchange={handleShowHeld} message-toggle-active="" message-toggle-inactive=""></lightning-input>
+                                    <lightning-button class="ctx-review" variant={confirmVariant} label={reviewLabel} icon-name="utility:check" onclick={openReview} disabled={reviewDisabled}></lightning-button>
+                                </div>
+                                <div class="ctx-table">
+                                    <lightning-datatable
+                                        key-field="id"
+                                        data={visibleRows}
+                                        columns={columns}
+                                        selected-rows={selectedIds}
+                                        onrowselection={handleRowSelection}
+                                        wrap-text-max-lines="6"
+                                        column-widths-mode="auto"
+                                    ></lightning-datatable>
+                                </div>
+                            </template>
+                            <template if:false={hasRows}>
+                                <div class="ctx-empty">
+                                    <lightning-icon icon-name="utility:success" size="small" variant="success"></lightning-icon>
+                                    <p>{emptyMessage}</p>
+                                </div>
+                            </template>
+                        </div>
+                    </template>
+                </template>
+
+                <template if:true={confirming}>
+                    <div class="ctx-confirm">
+                        <div class="ctx-warning">
+                            <lightning-icon icon-name="utility:warning" size="x-small" variant="warning"></lightning-icon>
+                            <span>{confirmWarning}</span>
+                        </div>
+                        <ul class="ctx-list">
+                            <template for:each={selectedRows} for:item="row">
+                                <li key={row.id}>
+                                    <strong>{row.recordName}</strong> <span class="ctx-ver">{row.swimlane}</span>
+                                    <span class="ctx-change">{row.changeType}</span>
+                                    <p class="ctx-actions">{row.differingFields}</p>
+                                </li>
+                            </template>
+                        </ul>
+                    </div>
+                </template>
+            </div>
+
+            <footer class="slds-modal__footer ctx-foot">
+                <template if:true={confirming}>
+                    <lightning-button label="Back" onclick={backFromReview} disabled={busy}></lightning-button>
+                    <lightning-button class="slds-m-left_x-small" variant={confirmVariant} label={confirmLabel} onclick={confirmApply} disabled={busy}></lightning-button>
+                </template>
+                <template if:false={confirming}>
+                    <lightning-button label="Close" onclick={close}></lightning-button>
+                </template>
+            </footer>
+        </div>
+    </section>
+    <div class="slds-backdrop slds-backdrop_open"></div>
+</template>

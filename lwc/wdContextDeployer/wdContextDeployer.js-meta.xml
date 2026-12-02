@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>66.0</apiVersion>
+    <isExposed>false</isExposed>
+    <masterLabel>Context Attribute Deployer</masterLabel>
+    <description>Create, modify or delete context attributes, tags, mappings and hydration from one org to another.</description>
+</LightningComponentBundle>

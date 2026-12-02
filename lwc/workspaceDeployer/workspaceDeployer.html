@@ -1,0 +1,459 @@
+<template>
+    <div class="wd">
+        <template if:true={busy}>
+            <div class="wd-overlay" role="status">
+                <lightning-spinner alternative-text="Working" size="large"></lightning-spinner>
+                <p class="wd-overlay-label">{busyLabel}</p>
+            </div>
+        </template>
+
+        <header class="wd-hero">
+            <div class="wd-hero-copy">
+                <h1 class="wd-title">Workspace Deployer</h1>
+                <p class="wd-tagline">
+                    <span>Compare one workspace</span>
+                    <span class="wd-tag-sep" aria-hidden="true">·</span>
+                    <span>Tick only what you want copied</span>
+                    <span class="wd-tag-sep" aria-hidden="true">·</span>
+                    <span>Deploy by {keyLabel} — no duplicates</span>
+                </p>
+            </div>
+            <div class="wd-hero-actions">
+                <button class="wd-hero-btn wd-hero-btn_primary" type="button" onclick={openAddOrg} disabled={runLocked}>Add org</button>
+                <button class="wd-hero-btn" type="button" onclick={openOrgHub} disabled={runLocked}>Org status</button>
+                <button class="wd-hero-btn" type="button" onclick={openContextDeployer} disabled={runLocked}>Deploy Context Attributes</button>
+                <button class="wd-hero-btn" type="button" onclick={openDecompDeployer} disabled={runLocked}>Deploy Product Decomposition Rules</button>
+            </div>
+        </header>
+
+        <div class="wd-body">
+            <ol class="wd-steps" aria-label="Deploy steps">
+                <li class={stepConnectClass}><span class="wd-step_num">1</span> Connect</li>
+                <li class={stepCompareClass}><span class="wd-step_num">2</span> Compare</li>
+                <li class={stepSelectClass}><span class="wd-step_num">3</span> Confirm</li>
+                <li class={stepDeployClass}><span class="wd-step_num">4</span> Deploy</li>
+            </ol>
+
+            <template if:true={banner}>
+                <div class={bannerClass} role="status">
+                    <div>
+                        <h3>{banner.title}</h3>
+                        <p>{banner.message}</p>
+                    </div>
+                    <button class="wd-alert-close" title="Dismiss" onclick={clearBanner}>×</button>
+                </div>
+            </template>
+
+            <section class="wd-panel">
+                <div class="wd-panel-head">
+                    <p class="wd-panel-title">Organizations</p>
+                    <p class="wd-panel-hint">{hostAlias} is the org this app runs in and is usually the deploy target.</p>
+                </div>
+                <div class="wd-orgs">
+                    <div class="wd-org-card wd-org-card_source">
+                        <div class="wd-org-label">Source</div>
+                        <lightning-combobox label="Source org" variant="label-hidden" placeholder="Pick an org" value={sourceId} options={connectionOptions} onchange={handleSource} disabled={runLocked}></lightning-combobox>
+                        <p class="wd-status"><span class={sourceChipClass}>{sourceChip}</span><span> {sourceStatus}</span></p>
+                    </div>
+                    <div class="wd-swap">
+                        <button class="wd-swap-btn" type="button" title="Swap source and target" onclick={swapOrgs} disabled={runLocked}>
+                            <svg class="wd-swap-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path d="M7 8h11M15 5l3 3-3 3M17 16H6M9 13l-3 3 3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+                            </svg>
+                        </button>
+                    </div>
+                    <div class="wd-org-card wd-org-card_target">
+                        <div class="wd-org-label">Target</div>
+                        <lightning-combobox label="Target org" variant="label-hidden" placeholder="Current Org is usually the target" value={targetId} options={connectionOptions} onchange={handleTarget} disabled={runLocked}></lightning-combobox>
+                        <p class="wd-status"><span class={targetChipClass}>{targetChip}</span><span> {targetStatus}</span></p>
+                    </div>
+                </div>
+                <template if:true={hasPendingOrgs}>
+                    <p class="wd-pending">{pendingOrgNames} {pendingVerb} a token. Authorize {pendingOrgNames} to continue.</p>
+                </template>
+                <template if:true={sameOrg}>
+                    <p class="wd-pending">Source and target are the same connection. Pick two different orgs.</p>
+                </template>
+            </section>
+
+            <section class="wd-panel">
+                <div class="wd-panel-head">
+                    <p class="wd-panel-title">Workspace</p>
+                    <p class="wd-panel-hint">Names load from the source org. Compare then opens the Delta tab.</p>
+                </div>
+                <div class="wd-workspace-row">
+                    <lightning-combobox class="wd-workspace-pick" label="Workspace" placeholder={workspacePlaceholder} value={workspaceName} options={workspaceOptions} dropdown-alignment="left" onchange={handleWorkspace} disabled={runLocked}></lightning-combobox>
+                    <lightning-button class="wd-compare-btn" variant="brand" label={compareLabel} icon-name="utility:sync" onclick={handleCompare} disabled={compareDisabled}></lightning-button>
+                    <lightning-button label="View in source" icon-name="utility:new_window" onclick={openSourceWorkspace} disabled={sourceViewDisabled}></lightning-button>
+                    <lightning-button label="View in target" icon-name="utility:new_window" onclick={openTargetWorkspace} disabled={targetViewDisabled}></lightning-button>
+                </div>
+                <template if:true={workspaceMissingOnTarget}>
+                    <p class="wd-new-ws">This workspace does not exist on the target. Confirm the component list on the Selected tab, then deploy. {keyLabel} reuse prevents duplicates.</p>
+                </template>
+            </section>
+
+            <section class="wd-panel wd-panel_delta">
+                <p class="wd-panel-title">Work</p>
+                <lightning-tabset variant="scoped" active-tab-value={activeTab} onactive={handleTab}>
+                    <lightning-tab label={deltaTabLabel} value="delta">
+                        <template if:true={hasSession}>
+                            <div class="wd-stats">
+                                <div class="wd-stat wd-stat_create"><span class="wd-stat_num">{createCount}</span><span class="wd-stat_lbl">Missing on target</span></div>
+                                <div class="wd-stat wd-stat_update"><span class="wd-stat_num">{updateCount}</span><span class="wd-stat_lbl">Field diffs</span></div>
+                                <div class="wd-stat wd-stat_extra"><span class="wd-stat_num">{extraCount}</span><span class="wd-stat_lbl">Target only</span></div>
+                                <div class="wd-stat wd-stat_sel"><span class="wd-stat_num">{selectedCount}</span><span class="wd-stat_lbl">Ticked to deploy</span></div>
+                                <template if:true={hasDeployErrors}>
+                                    <div class="wd-stat wd-stat_error"><span class="wd-stat_num">{deployErrorCount}</span><span class="wd-stat_lbl">Deploy errors</span></div>
+                                </template>
+                            </div>
+                            <div class="wd-toolbar">
+                                <div class="wd-filter">
+                                    <lightning-combobox label="Kind" value={filterKind} options={kindOptions} onchange={handleKindFilter}></lightning-combobox>
+                                </div>
+                                <div class="wd-filter">
+                                    <lightning-combobox label="Change" value={filterChange} options={changeOptions} onchange={handleChangeFilter}></lightning-combobox>
+                                </div>
+                                <div class="wd-actions">
+                                    <lightning-button label="Select all deltas" onclick={handleSelectAll} disabled={busy}></lightning-button>
+                                    <lightning-button label="Clear ticks" onclick={handleClear} disabled={busy}></lightning-button>
+                                    <lightning-button variant="brand" label="Review selected" icon-name="utility:check" onclick={openSelectedTab} disabled={deployDisabled}></lightning-button>
+                                    <lightning-button variant="destructive-text" label="Unlink extras" icon-name="utility:unlink" onclick={openUnlinkTab} disabled={unlinkDisabled}></lightning-button>
+                                </div>
+                            </div>
+                            <template if:true={hasFilteredDiffs}>
+                                <div class="wd-table-wrap">
+                                    <table class="wd-table">
+                                        <thead>
+                                            <tr>
+                                                <th class="wd-check">
+                                                    <input type="checkbox" title={headerCheckTitle} checked={allVisibleSelected} disabled={busy} onchange={handleHeaderChange} />
+                                                </th>
+                                                <th>Change</th>
+                                                <th>Kind</th>
+                                                <th>Swimlane</th>
+                                                <th aria-sort={nameAriaSort}>
+                                                    <button type="button" class="wd-sort" title={nameSortTitle} onclick={handleNameSort}>
+                                                        Name
+                                                        <template if:true={nameSorted}>
+                                                            <lightning-icon icon-name={nameSortIcon} size="xx-small" class="wd-sort-icon"></lightning-icon>
+                                                        </template>
+                                                    </button>
+                                                </th>
+                                                <th>Fields</th>
+                                                <th>{keyLabel}</th>
+                                                <th>Created By (Source)</th>
+                                                <th>Last Modified By (Source)</th>
+                                                <th>Last Modified Date (Source)</th>
+                                                <th>Created By (Target)</th>
+                                                <th>Last Modified By (Target)</th>
+                                                <th>Last Modified Date (Target)</th>
+                                                <th>Notes</th>
+                                                <th>Deploy</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template for:each={filteredDiffs} for:item="row">
+                                                <tr key={row.id} class={row.rowClass}>
+                                                    <td class="wd-check">
+                                                        <input type="checkbox" data-id={row.id} title={row.selectTitle} checked={row.selected} disabled={row.checkDisabled} onchange={handleCheck} />
+                                                    </td>
+                                                    <td><span class={row.changeClass}>{row.changeType}</span></td>
+                                                    <td>{row.kind}</td>
+                                                    <td>{row.swimlane}</td>
+                                                    <td>{row.recordName}</td>
+                                                    <td class="wd-muted">{row.differingFields}</td>
+                                                    <td class="wd-key">{row.globalKey}</td>
+                                                    <td>{row.createdByName}</td>
+                                                    <td>{row.lastModifiedByName}</td>
+                                                    <td class="wd-muted">{row.lastModifiedAt}</td>
+                                                    <td>{row.targetCreatedByName}</td>
+                                                    <td>{row.targetLastModifiedByName}</td>
+                                                    <td class="wd-muted">{row.targetLastModifiedAt}</td>
+                                                    <td class="wd-muted">{row.notes}</td>
+                                                    <td class={row.deployClass}>{row.deployLabel}</td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <p class="wd-help">Tick CREATE and UPDATE to copy. Tick EXTRA then Unlink extras to take those steps off the target workspace (they are not deleted). ORDER rows are information only: the swimlane's steps were created in a different order, and Notes lists the target steps to recreate. CONTEXT rows are information only too: a rule reads a context tag the target does not hydrate the way the source does, and Notes names the tag and mapping to fix.</p>
+                            </template>
+                            <template if:false={hasFilteredDiffs}>
+                                <div class="wd-empty"><h3>{emptyTitle}</h3><p>{emptyBody}</p></div>
+                            </template>
+                        </template>
+                        <template if:false={hasSession}>
+                            <div class="wd-empty">
+                                <h3>No comparison yet</h3>
+                                <p>Connect source and target, pick a workspace, then Compare.</p>
+                            </div>
+                        </template>
+                    </lightning-tab>
+
+                    <lightning-tab label={selectedTabLabel} value="selected">
+                        <template if:true={hasPreview}>
+                            <div class="wd-confirm-card">
+                                <h3>{confirmTitle}</h3>
+                                <p>{confirmBody}</p>
+                                <template if:true={hasImplied}>
+                                    <p class="slds-text-title_caps">Also creating parents</p>
+                                    <ul class="wd-modal-list">
+                                        <template for:each={impliedRows} for:item="row">
+                                            <li key={row.id}>{row.kind} — {row.swimlane} / {row.recordName}</li>
+                                        </template>
+                                    </ul>
+                                </template>
+                                <div class="wd-table-wrap">
+                                    <table class="wd-table">
+                                        <thead>
+                                            <tr>
+                                                <th>Change</th>
+                                                <th>Kind</th>
+                                                <th>Swimlane</th>
+                                                <th>Name</th>
+                                                <th>Fields</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template for:each={previewRows} for:item="row">
+                                                <tr key={row.id}>
+                                                    <td><span class={row.changeClass}>{row.changeType}</span></td>
+                                                    <td>{row.kind}</td>
+                                                    <td>{row.swimlane}</td>
+                                                    <td>{row.recordName}</td>
+                                                    <td class="wd-muted">{row.differingFields}</td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div class="wd-confirm-actions">
+                                    <lightning-button label="Back to delta" onclick={backToDelta}></lightning-button>
+                                    <template if:true={isUnlinkConfirm}>
+                                        <lightning-button variant="destructive" label="Confirm unlink" icon-name="utility:unlink" onclick={confirmUnlink} disabled={busy}></lightning-button>
+                                    </template>
+                                    <template if:false={isUnlinkConfirm}>
+                                        <lightning-button variant="brand" label="Confirm and deploy" icon-name="utility:upload" onclick={confirmDeploy} disabled={busy}></lightning-button>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                        <template if:false={hasPreview}>
+                            <div class="wd-empty">
+                                <h3>No selected components</h3>
+                                <p>Tick rows on the Delta tab, then Review selected.</p>
+                            </div>
+                        </template>
+                    </lightning-tab>
+
+                    <lightning-tab label="Difference map" value="map">
+                        <template if:true={hasSession}>
+                            <div class="wd-map-toolbar">
+                                <p class="wd-help">Full workspace drawing. Changes are listed under the step or scenario they belong to. Click a card to open that record.</p>
+                                <lightning-button variant="brand-outline" label="Open target workspace" icon-name="utility:new_window" onclick={openTargetWorkspace} disabled={targetViewDisabled}></lightning-button>
+                            </div>
+                            <div class="wd-map-legend">
+                                <span class="wd-pill wd-pill_match">Match</span>
+                                <span class="wd-pill wd-pill_create">CREATE missing</span>
+                                <span class="wd-pill wd-pill_update">UPDATE differs</span>
+                                <span class="wd-pill wd-pill_extra">EXTRA target only</span>
+                            </div>
+                            <template if:true={hasMapLanes}>
+                                <div class="wd-draw">
+                                    <template for:each={mapLanes} for:item="lane">
+                                        <section key={lane.name} class={lane.laneClass}>
+                                            <header>
+                                                <h3>{lane.name}</h3>
+                                                <span class={lane.changeClass}>{lane.change}</span>
+                                            </header>
+                                            <template for:each={lane.nodes} for:item="node">
+                                                <article key={node.key} class={node.nodeClass}>
+                                                    <button class="wd-draw-head" type="button" data-object={node.objectApi} data-target={node.targetId} data-source={node.sourceId} onclick={openDrawRecord}>
+                                                        <span class={node.changeClass}>{node.change}</span>
+                                                        <strong>{node.name}</strong>
+                                                        <span class="wd-muted">{node.kind}</span>
+                                                    </button>
+                                                    <template if:true={node.hasDetails}>
+                                                        <ul class="wd-draw-details">
+                                                            <template for:each={node.details} for:item="detail">
+                                                                <li key={detail.key}>
+                                                                    <span class={detail.changeClass}>{detail.change}</span>
+                                                                    {detail.kind}: {detail.note}
+                                                                    <template if:true={detail.fields}>
+                                                                        <span class="wd-muted"> ({detail.fields})</span>
+                                                                    </template>
+                                                                </li>
+                                                            </template>
+                                                        </ul>
+                                                    </template>
+                                                </article>
+                                            </template>
+                                        </section>
+                                    </template>
+                                </div>
+                            </template>
+                            <template if:false={hasMapLanes}>
+                                <div class="wd-empty">
+                                    <h3>No workspace drawing yet</h3>
+                                    <p>Compare a workspace to draw its swimlanes and steps.</p>
+                                </div>
+                            </template>
+                        </template>
+                        <template if:false={hasSession}>
+                            <div class="wd-empty">
+                                <h3>Compare first</h3>
+                                <p>The difference map is drawn from the latest compare.</p>
+                            </div>
+                        </template>
+                    </lightning-tab>
+
+                    <lightning-tab label={resultsTabLabel} value="results">
+                        <template if:true={hasResultRows}>
+                            <div class="wd-stats">
+                                <div class="wd-stat wd-stat_create"><span class="wd-stat_num">{resultOkCount}</span><span class="wd-stat_lbl">Applied</span></div>
+                                <div class="wd-stat wd-stat_error"><span class="wd-stat_num">{deployErrorCount}</span><span class="wd-stat_lbl">Failed</span></div>
+                            </div>
+                            <div class="wd-table-wrap">
+                                <table class="wd-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Status</th>
+                                            <th>Kind</th>
+                                            <th>Swimlane</th>
+                                            <th>Name</th>
+                                            <th>Message</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template for:each={resultRows} for:item="row">
+                                            <tr key={row.id} class={row.rowClass}>
+                                                <td class={row.deployClass}>{row.deployStatus}</td>
+                                                <td>{row.kind}</td>
+                                                <td>{row.swimlane}</td>
+                                                <td>{row.recordName}</td>
+                                                <td class={row.deployClass}>{row.deployLabel}</td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </template>
+                        <template if:false={hasResultRows}>
+                            <div class="wd-empty">
+                                <h3>No deploy results yet</h3>
+                                <p>Confirm on the Selected tab. Success or row-level errors land here.</p>
+                            </div>
+                        </template>
+                    </lightning-tab>
+                </lightning-tabset>
+            </section>
+        </div>
+    </div>
+
+    <template if:true={showOrgHub}>
+        <section role="dialog" class="slds-modal slds-fade-in-open slds-modal_medium">
+            <div class="slds-modal__container">
+                <header class="slds-modal__header">
+                    <button class="wd-modal-x" type="button" title="Close" onclick={dismissModals}>×</button>
+                    <h2 class="slds-modal__title">{orgHubTitle}</h2>
+                    <p class="wd-help">{orgHubHelp}</p>
+                </header>
+                <div class="slds-modal__content slds-p-around_medium">
+                    <template for:each={orgCards} for:item="org">
+                        <div key={org.alias} class={org.cardClass}>
+                            <div class="wd-org-status-copy">
+                                <div class="wd-org-status-title">
+                                    <strong>{org.alias}</strong>
+                                    <span class={org.chipClass}>{org.statusLabel}</span>
+                                </div>
+                                <p class="wd-muted">{org.detail}</p>
+                            </div>
+                            <div class="wd-org-status-actions">
+                                <template if:true={org.showActive}>
+                                    <span class="wd-org-active" title="Saved token is valid">
+                                        <span class="wd-org-dot" aria-hidden="true"></span>
+                                        Active
+                                    </span>
+                                </template>
+                                <template if:true={org.needsReauth}>
+                                    <lightning-button variant="brand" label={org.actionLabel} data-alias={org.alias} onclick={startAuthorize}></lightning-button>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+                </div>
+                <footer class="slds-modal__footer">
+                    <lightning-button label="Close" onclick={dismissModals}></lightning-button>
+                </footer>
+            </div>
+        </section>
+        <div class="slds-backdrop slds-backdrop_open"></div>
+    </template>
+
+    <template if:true={showAuth}>
+        <section role="dialog" class="slds-modal slds-fade-in-open slds-modal_medium">
+            <div class="slds-modal__container">
+                <header class="slds-modal__header">
+                    <button class="wd-modal-x" type="button" title="Close" onclick={dismissModals}>×</button>
+                    <h2 class="slds-modal__title">{authTitle}</h2>
+                </header>
+                <div class="slds-modal__content slds-p-around_medium">
+                    <lightning-input label="Alias" name="authAlias" value={authAlias} onchange={handleAuthAliasInput}></lightning-input>
+                    <lightning-combobox class="slds-m-top_small" label="How to connect" value={authMethod} options={authMethodOptions} onchange={handleAuthMethod}></lightning-combobox>
+                    <template if:true={isOAuthAuth}>
+                        <p class="wd-help">
+                            Salesforce opens the {authAlias} login page and stores the session.
+                            For a CLI session instead, choose Access token and paste Instance URL plus Access Token.
+                        </p>
+                    </template>
+                    <template if:true={isSessionAuth}>
+                        <lightning-input class="slds-m-top_small" label="Instance URL" name="authInstanceUrl" value={authInstanceUrl} onchange={handleAuthField}></lightning-input>
+                        <lightning-textarea class="slds-m-top_small" label="Access token" name="authAccessToken" value={authAccessToken} onchange={handleAuthField}></lightning-textarea>
+                        <p class="wd-help">
+                            Run <code>sf org display --target-org {authAlias}</code>. Paste Instance Url and Access Token, then Connect with access token.
+                            You can also switch How to connect to Log in to this org.
+                        </p>
+                    </template>
+                    <template if:true={isPasswordAuth}>
+                        <lightning-input class="slds-m-top_small" label="Username" name="authUsername" value={authUsername} onchange={handleAuthField}></lightning-input>
+                        <lightning-input class="slds-m-top_small" type="password" label="Password" name="authPassword" value={authPassword} onchange={handleAuthField}></lightning-input>
+                        <lightning-input class="slds-m-top_small" type="password" label="Security token" name="authToken" value={authToken} onchange={handleAuthField}></lightning-input>
+                    </template>
+                </div>
+                <footer class="slds-modal__footer">
+                    <template if:true={authFromHub}>
+                        <lightning-button label="Back" onclick={backToOrgHub}></lightning-button>
+                    </template>
+                    <lightning-button label="Close" onclick={dismissModals}></lightning-button>
+                    <template if:false={isOAuthAuth}>
+                        <lightning-button class="slds-m-left_x-small" label="Log in to this org" onclick={startOAuthLogin}></lightning-button>
+                    </template>
+                    <lightning-button class="slds-m-left_x-small" variant="brand" label={authConnectLabel} onclick={saveAuth}></lightning-button>
+                </footer>
+            </div>
+        </section>
+        <div class="slds-backdrop slds-backdrop_open"></div>
+    </template>
+
+    <template if:true={showContextDeployer}>
+        <c-wd-context-deployer
+            source-id={sourceId}
+            target-id={targetId}
+            source-alias={contextSourceAlias}
+            target-alias={contextTargetAlias}
+            target-is-production={targetIsProduction}
+            onclose={closeContextDeployer}
+        ></c-wd-context-deployer>
+    </template>
+
+    <template if:true={showDecompDeployer}>
+        <c-wd-decomp-deployer
+            source-id={sourceId}
+            target-id={targetId}
+            source-alias={contextSourceAlias}
+            target-alias={contextTargetAlias}
+            target-is-production={targetIsProduction}
+            onclose={closeDecompDeployer}
+        ></c-wd-decomp-deployer>
+    </template>
+</template>

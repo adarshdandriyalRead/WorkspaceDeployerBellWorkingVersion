@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <customSettingsType>Hierarchy</customSettingsType>
+    <enableFeeds>false</enableFeeds>
+    <fields>
+        <fullName>Aes_Key__c</fullName>
+        <description>Base64 AES-256 key for token encryption.</description>
+        <externalId>false</externalId>
+        <label>Aes Key</label>
+        <length>255</length>
+        <required>false</required>
+        <trackTrending>false</trackTrending>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>Api_Version__c</fullName>
+        <description>REST API version, e.g. 66.0</description>
+        <externalId>false</externalId>
+        <label>Api Version</label>
+        <length>10</length>
+        <required>false</required>
+        <trackTrending>false</trackTrending>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>OAuth_Consumer_Key__c</fullName>
+        <description>Public Connected App consumer key for Log in to this org.</description>
+        <externalId>false</externalId>
+        <label>OAuth Consumer Key</label>
+        <length>255</length>
+        <required>false</required>
+        <trackTrending>false</trackTrending>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <label>WD Deployer Config</label>
+    <visibility>Protected</visibility>
+</CustomObject>

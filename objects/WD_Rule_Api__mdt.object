@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Names the Workspace Deployer uses when it saves scenario and step rules through the Lightning rule editor&apos;s server action. Edit the Default record if a Salesforce release renames them. A blank field uses the built-in value.</description>
+    <fields>
+        <fullName>App_Name__c</fullName>
+        <description>Lightning app the actions run in.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Blank uses one:one</inlineHelpText>
+        <label>App Name</label>
+        <length>80</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>App_Page__c</fullName>
+        <description>Lightning app page opened to start the session.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Blank uses /one/one.app</inlineHelpText>
+        <label>App Page</label>
+        <length>255</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>Aura_Path__c</fullName>
+        <description>Path the server actions are posted to.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Blank uses /aura?r=1</inlineHelpText>
+        <label>Aura Path</label>
+        <length>255</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>Controller__c</fullName>
+        <description>Rule editor server controller, without the serviceComponent:// prefix.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Blank uses ui.industries.fulfillment.orchestrator.components.controllers.ConditionBuilderWrapperController</inlineHelpText>
+        <label>Controller</label>
+        <length>255</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>Create_Action__c</fullName>
+        <description>Action that creates a rule.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Blank uses createRules</inlineHelpText>
+        <label>Create Action</label>
+        <length>80</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>Edit_Action__c</fullName>
+        <description>Action that re-saves an existing rule.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Blank uses editRule</inlineHelpText>
+        <label>Edit Action</label>
+        <length>80</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>Key_Field__c</fullName>
+        <description>Field the Workspace Deployer matches DRO definition records by across orgs (workspaces, swimlanes, step groups, steps, dependencies, scenarios, decomposition rules). Objects that do not have this field on an org match by name.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Custom field API name. Blank uses Global_Key__c</inlineHelpText>
+        <label>Key Field</label>
+        <length>80</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <fields>
+        <fullName>Name_Overrides__c</fullName>
+        <description>JSON map from the built-in input or output name to the name Salesforce uses now, e.g. {&quot;recordId&quot;:&quot;newRecordId&quot;,&quot;RulesetId&quot;:&quot;newRulesetId&quot;}. Built-in names: recordId, isResumeOnRule, ruleJsonString, updatedRuleJsonString, ruleApiName, RulesetId, RulesetExists, RuleCount, AllRulesData, ruleAPIName, Exception.</description>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Only names that changed. Blank uses the built-in names.</inlineHelpText>
+        <label>Name Overrides</label>
+        <length>32768</length>
+        <type>LongTextArea</type>
+        <visibleLines>5</visibleLines>
+    </fields>
+    <fields>
+        <fullName>Read_Action__c</fullName>
+        <description>Action that reads a record&apos;s rules.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Blank uses getRuleset</inlineHelpText>
+        <label>Read Action</label>
+        <length>80</length>
+        <required>false</required>
+        <type>Text</type>
+        <unique>false</unique>
+    </fields>
+    <label>WD Rule API</label>
+    <pluralLabel>WD Rule API</pluralLabel>
+    <visibility>Public</visibility>
+</CustomObject>
