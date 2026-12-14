@@ -123,6 +123,26 @@
                         </div>
                     </div>
 
+                    <template if:false={hasSession}>
+                        <div class="ctx-guide">
+                            <p class="ctx-guide-title">What happens next</p>
+                            <ol class="ctx-guide-steps">
+                                <li class="ctx-guide-step">
+                                    <span class="ctx-guide-icon"><lightning-icon icon-name="utility:touch_action" size="x-small"></lightning-icon></span>
+                                    <span><strong>Pick an action</strong><span class="ctx-guide-desc">Copy, align or remove attributes on {targetAlias}.</span></span>
+                                </li>
+                                <li class="ctx-guide-step">
+                                    <span class="ctx-guide-icon"><lightning-icon icon-name="utility:hierarchy" size="x-small"></lightning-icon></span>
+                                    <span><strong>Choose definition and mapping</strong><span class="ctx-guide-desc">Pairs are matched by name. Change them if needed.</span></span>
+                                </li>
+                                <li class="ctx-guide-step">
+                                    <span class="ctx-guide-icon"><lightning-icon icon-name="utility:search" size="x-small"></lightning-icon></span>
+                                    <span><strong>Check, tick and apply</strong><span class="ctx-guide-desc">Nothing is written until you confirm the review.</span></span>
+                                </li>
+                            </ol>
+                        </div>
+                    </template>
+
                     <template if:true={hasSession}>
                         <div class="ctx-results">
                             <div class="ctx-stats">

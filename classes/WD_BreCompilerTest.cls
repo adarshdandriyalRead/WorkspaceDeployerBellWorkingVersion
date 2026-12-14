@@ -81,6 +81,33 @@ private class WD_BreCompilerTest {
 	}
 
 	@IsTest
+	static void storedKeysAreHandedOutAsCopies() {
+		String cond =
+			'{"Rules":[{"Variables":[{"name":"STITags_A","category":"STITags"}],"Criteria":[{"ConditionLogic":"1",' +
+			'"Conditions":[{"variableName":"STITags_A","operator":"Equals","value":"1","sequenceNumber":"1"}]}]}]}';
+		System.runAs(new User(Id = UserInfo.getUserId())) {
+			Test.startTest();
+			List<String> signature = WD_BreCompiler.desiredSignature(cond);
+			List<String> keys = WD_BreCompiler.desiredKeys(cond);
+			keys.add('edited');
+			WD_BreCompiler.logicKeys(cond).add('edited');
+			WD_BreCompiler.categoryKeys(cond).clear();
+			List<String> conditionKeys = WD_LightningRuleMinter.conditionKeys(cond);
+			Integer conditionCount = conditionKeys.size();
+			conditionKeys.add('edited');
+			Test.stopTest();
+			System.assertEquals(new List<String>{ 'STITags_A|Equals|1', 'LOGIC|1' }, signature);
+			System.assertEquals(new List<String>{ 'STITags_A|Equals|1' }, WD_BreCompiler.desiredKeys(cond));
+			System.assertEquals(new List<String>{ '1' }, WD_BreCompiler.logicKeys(cond));
+			System.assertEquals(new List<String>{ 'STITags_A|STITags' }, WD_BreCompiler.categoryKeys(cond));
+			System.assertEquals(signature, WD_BreCompiler.desiredSignature(cond));
+			System.assertEquals(conditionCount, WD_LightningRuleMinter.conditionKeys(cond).size());
+			System.assertEquals(true, WD_BreCompiler.desiredKeys(null).isEmpty());
+			System.assertEquals(true, WD_BreCompiler.desiredSignature('').isEmpty());
+		}
+	}
+
+	@IsTest
 	static void contextComesFromTheRuleLibraryFirst() {
 		String library = 'RuleLibraryVersionSnapshot.RuleLibraryVersion.RuleLibrary.ContextDefinitionName';
 		String libraryVersion = 'RuleLibraryVersionSnapshot.RuleLibraryVersion.ContextDefinitionName';

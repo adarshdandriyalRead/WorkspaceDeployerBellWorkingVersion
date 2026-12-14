@@ -810,6 +810,10 @@ public with sharing class WD_DiffEngine {
 
 	@TestVisible
 	static String staleNote(String field, Map<String, Object> tgtRow) {
+		if (tgtRow != null && tgtRow.get(WD_BreCompiler.NO_RULE_PREFIX + field) == true) {
+			return 'The target has no compiled Lightning rule for these conditions (JSON already matches). ' +
+				'Deploy this row to build it.';
+		}
 		String ruleField = RULE_FIELD.get(field);
 		if (ruleField != null && String.isBlank(WD_RecordUtil.strVal(tgtRow, ruleField))) {
 			return ruleField + ' is blank on the target: the conditions are saved but no Lightning rule was built. ' +

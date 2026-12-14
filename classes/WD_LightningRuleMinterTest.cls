@@ -58,6 +58,7 @@ private class WD_LightningRuleMinterTest {
         String rulesetId = '9QwAu0000000001AAA';
         String createReturn;
         String allRules;
+        Boolean failReads = false;
         Integer auraPosts = 0;
         String ingestCsv;
         WD_TestMock rest = new WD_TestMock();
@@ -137,7 +138,7 @@ private class WD_LightningRuleMinterTest {
                 replies.add(
                     new Map<String, Object>{
                         'id' => action.get('id'),
-                        'state' => 'SUCCESS',
+                        'state' => failReads ? 'ERROR' : 'SUCCESS',
                         'returnValue' => valueFor((String) action.get('descriptor'), (Map<String, Object>) action.get('params'))
                     }
                 );
@@ -454,6 +455,43 @@ private class WD_LightningRuleMinterTest {
             System.assertEquals(2, mock.auraPosts);
             System.assertEquals(WD_LightningRuleMinter.conditionKeys(ONE_RULE), keys.get(ids[0]));
             System.assertEquals(null, new WD_RemoteOrgPort('WD_X', 'TOKEN', '68.0').lightningRuleKeys(ids));
+        }
+    }
+
+    /**
+     * @description Only an explicit "no ruleset" flags a step as missing its rule: a failed read and a matching
+     * compiled rule leave it unflagged.
+     */
+    @IsTest
+    static void flagsOnlyRulesTheTargetSaysDoNotExist() {
+        System.runAs(admin()) {
+            LightningMock mock = new LightningMock();
+            mock.failReads = true;
+            Test.setMock(HttpCalloutMock.class, mock);
+            WD_RemoteOrgPort port = new WD_RemoteOrgPort('WD_X', 'TOKEN', '68.0', MY);
+            String stale = WD_BreCompiler.STALE_PREFIX + WD_BreCompiler.EXECUTE_ON;
+            String noRule = WD_BreCompiler.NO_RULE_PREFIX + WD_BreCompiler.EXECUTE_ON;
+            Map<String, Object> failed = new Map<String, Object>{ 'Id' => '0qDAu0000000003AAA', 'ExecuteOnConditionData' => ONE_RULE, 'ExecuteOnRuleId' => '9QwAu0000000009AAA' };
+            Map<String, Object> missing = failed.clone();
+            missing.put('Id', '0qDAu0000000001AAA');
+            Map<String, Object> matching = failed.clone();
+            matching.put('Id', '0qDAu0000000002AAA');
+            Test.startTest();
+            WD_BreCompiler.markStaleStepLightning(port, new List<Map<String, Object>>{ failed });
+            mock.failReads = false;
+            WD_BreCompiler.markStaleStepLightning(port, new List<Map<String, Object>>{ missing });
+            mock.existingRules = 1;
+            mock.allRules = compiledRule('true');
+            WD_BreCompiler.markStaleStepLightning(port, new List<Map<String, Object>>{ matching });
+            Test.stopTest();
+            System.assertEquals(null, failed.get(stale));
+            System.assertEquals(false, WD_LightningRuleMinter.hasNoRuleset('0qDAu0000000003AAA', false));
+            System.assertEquals(true, missing.get(stale));
+            System.assertEquals(true, missing.get(noRule));
+            System.assertEquals(false, WD_LightningRuleMinter.hasNoRuleset('0qDAu0000000001AAA', true));
+            System.assert(WD_DiffEngine.staleNote(WD_BreCompiler.EXECUTE_ON, missing).contains('no compiled Lightning rule'));
+            System.assertEquals(null, matching.get(stale));
+            System.assertEquals(null, matching.get(noRule));
         }
     }
 

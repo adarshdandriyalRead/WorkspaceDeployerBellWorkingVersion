@@ -28,6 +28,9 @@ public with sharing class WD_LightningRuleMinter {
 	/** @description getRuleset actions sent in one Aura request. */
 	public static final Integer READ_BATCH = 25;
 	static final Map<String, Session> SESSIONS = new Map<String, Session>();
+	@TestVisible
+	static Set<String> noRuleset = new Set<String>();
+	static Map<String, List<String>> conditionKeysByRaw = new Map<String, List<String>>();
 
 	/** @description Lightning session pieces needed by the Aura endpoint. */
 	public class Session {
@@ -236,15 +239,33 @@ public with sharing class WD_LightningRuleMinter {
 			for (Integer j = start; j < Math.min(start + READ_BATCH, recordIds.size()); j++) {
 				params.add(new Map<String, Object>{ 'recordId' => recordIds[j], 'isResumeOnRule' => resumeOn });
 			}
-			List<Map<String, Object>> values = invokeMany(session, 'getRuleset', params);
-			for (Integer j = 0; j < params.size(); j++) {
-				Map<String, Object> value = values[j];
-				if (value != null && value.get('RulesetExists') == 'true') {
-					out.put((String) params[j].get('recordId'), compiledKeys(compiledRules(value)));
-				}
-			}
+			collectRuleKeys(params, invokeMany(session, 'getRuleset', params), out);
 		}
 		return out;
+	}
+
+	static void collectRuleKeys(List<Map<String, Object>> params, List<Map<String, Object>> values, Map<String, List<String>> out) {
+		for (Integer j = 0; j < params.size(); j++) {
+			Map<String, Object> value = values[j];
+			String recordId = (String) params[j].get('recordId');
+			String exists = value == null ? null : (String) value.get('RulesetExists');
+			if (exists == 'true') {
+				out.put(recordId, compiledKeys(compiledRules(value)));
+			} else if (exists == 'false') {
+				noRuleset.add(recordId + '|' + params[j].get('isResumeOnRule'));
+			}
+		}
+	}
+
+	/**
+	 * @description True when a rule read in this transaction got an explicit "no ruleset" for the record.
+	 * A failed read is not counted.
+	 * @param recordId Scenario or step definition Id
+	 * @param resumeOn True for the step Resume On rule
+	 * @return Whether the target said the rule does not exist
+	 */
+	public static Boolean hasNoRuleset(String recordId, Boolean resumeOn) {
+		return noRuleset.contains(recordId + '|' + resumeOn);
 	}
 
 	/**
@@ -253,12 +274,17 @@ public with sharing class WD_LightningRuleMinter {
 	 * @return One key per condition: rule position, variable, operator, value
 	 */
 	public static List<String> conditionKeys(String conditionJson) {
-		List<String> keys = new List<String>();
-		List<Map<String, Object>> rules = rulesOf(conditionJson);
-		for (Integer i = 0; i < rules.size(); i++) {
-			keys.addAll(desiredRuleKeys(rules[i], i + 1));
+		String cacheKey = conditionJson == null ? '' : conditionJson;
+		List<String> cached = conditionKeysByRaw.get(cacheKey);
+		if (cached == null) {
+			cached = new List<String>();
+			List<Map<String, Object>> rules = rulesOf(conditionJson);
+			for (Integer i = 0; i < rules.size(); i++) {
+				cached.addAll(desiredRuleKeys(rules[i], i + 1));
+			}
+			conditionKeysByRaw.put(cacheKey, cached);
 		}
-		return keys;
+		return cached.clone();
 	}
 
 	static List<String> desiredRuleKeys(Map<String, Object> rule, Integer position) {

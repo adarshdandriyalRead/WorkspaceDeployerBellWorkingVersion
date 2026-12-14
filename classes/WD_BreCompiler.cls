@@ -298,6 +298,8 @@ public without sharing class WD_BreCompiler {
 	public static final String EXECUTE_ON = 'ExecuteOnConditionData';
 	public static final String RESUME_ON = 'ResumeOnConditionData';
 	public static final String STALE_PREFIX = '_stale_';
+	/** @description Row marker: the target answered that this field's Lightning rule does not exist. */
+	public static final String NO_RULE_PREFIX = '_norule_';
 	/** @description Why a compare could not read the target's Lightning rules; shown in the session summary. */
 	public static List<String> ruleChecksSkipped = new List<String>();
 
@@ -363,6 +365,18 @@ public without sharing class WD_BreCompiler {
 				row.put(slot.flag, true);
 			}
 		}
+		flagMissingRules(byId, compiled, slot);
+	}
+
+	// Only an explicit RulesetExists=false counts; a failed read leaves the record unflagged.
+	static void flagMissingRules(Map<String, Map<String, Object>> byId, Map<String, List<String>> compiled, RuleSlot slot) {
+		for (String recId : byId.keySet()) {
+			if (!compiled.containsKey(recId) && WD_LightningRuleMinter.hasNoRuleset(recId, slot.resumeOn)) {
+				Map<String, Object> row = byId.get(recId);
+				row.put(slot.flag, true);
+				row.put(NO_RULE_PREFIX + slot.dataField, true);
+			}
+		}
 	}
 	// A host with RulesetVersion is already checked by markStaleRules.
 	static WD_LightningRules ruleReader(WD_OrgPort port) {
@@ -399,8 +413,41 @@ public without sharing class WD_BreCompiler {
 	}
 	@TestVisible
 	static List<Desired> parseDesired(String raw) {
-		List<Desired> out = new List<Desired>();
+		return parseDesiredFrom(parseJson(raw));
+	}
+
+	/** @description Comparison keys of one ConditionData, worked out from a single parse. */
+	class RuleKeys {
+		List<String> desired = new List<String>();
+		List<String> logic;
+		List<String> categories;
+		String signatureLogic;
+	}
+
+	// Keyed by the raw JSON. Callers get copies, so a caller that edits its list cannot change the next answer.
+	static Map<String, RuleKeys> keysByRaw = new Map<String, RuleKeys>();
+
+	static RuleKeys keysOf(String raw) {
+		String cacheKey = raw == null ? '' : raw;
+		RuleKeys keys = keysByRaw.get(cacheKey);
+		if (keys != null) {
+			return keys;
+		}
 		Map<String, Object> cond = parseJson(raw);
+		List<Desired> want = parseDesiredFrom(cond);
+		keys = new RuleKeys();
+		for (Desired d : want) {
+			keys.desired.add(d.variableName + '|' + d.operator + '|' + d.value);
+		}
+		keys.signatureLogic = want.isEmpty() ? null : normLogic(want[0].logic, want.size());
+		keys.logic = logicKeysFrom(cond);
+		keys.categories = categoryKeysFrom(cond);
+		keysByRaw.put(cacheKey, keys);
+		return keys;
+	}
+
+	static List<Desired> parseDesiredFrom(Map<String, Object> cond) {
+		List<Desired> out = new List<Desired>();
 		if (cond.isEmpty()) {
 			return out;
 		}
@@ -459,11 +506,7 @@ public without sharing class WD_BreCompiler {
 	}
 
 	public static List<String> desiredKeys(String raw) {
-		List<String> keys = new List<String>();
-		for (Desired d : parseDesired(raw)) {
-			keys.add(d.variableName + '|' + d.operator + '|' + d.value);
-		}
-		return keys;
+		return keysOf(raw).desired.clone();
 	}
 
 	/**
@@ -498,8 +541,12 @@ public without sharing class WD_BreCompiler {
 	 * @return One entry per criteria
 	 */
 	public static List<String> logicKeys(String raw) {
+		return keysOf(raw).logic.clone();
+	}
+
+	static List<String> logicKeysFrom(Map<String, Object> cond) {
 		List<String> out = new List<String>();
-		List<Object> rules = (List<Object>) parseJson(raw).get('Rules');
+		List<Object> rules = (List<Object>) cond.get('Rules');
 		if (rules == null) {
 			return out;
 		}
@@ -524,8 +571,12 @@ public without sharing class WD_BreCompiler {
 	 * @return name|category per variable
 	 */
 	public static List<String> categoryKeys(String raw) {
+		return keysOf(raw).categories.clone();
+	}
+
+	static List<String> categoryKeysFrom(Map<String, Object> cond) {
 		Set<String> seen = new Set<String>();
-		List<Object> rules = (List<Object>) parseJson(raw).get('Rules');
+		List<Object> rules = (List<Object>) cond.get('Rules');
 		if (rules == null) {
 			return new List<String>();
 		}
@@ -547,10 +598,10 @@ public without sharing class WD_BreCompiler {
 	// Local rule identity: the condition keys plus the logic, so a logic-only edit is not "already-matches".
 	@TestVisible
 	static List<String> desiredSignature(String raw) {
-		List<Desired> want = parseDesired(raw);
-		List<String> keys = desiredKeys(raw);
+		RuleKeys cached = keysOf(raw);
+		List<String> keys = cached.desired.clone();
 		if (!keys.isEmpty()) {
-			keys.add('LOGIC|' + normLogic(want[0].logic, want.size()));
+			keys.add('LOGIC|' + cached.signatureLogic);
 		}
 		return keys;
 	}

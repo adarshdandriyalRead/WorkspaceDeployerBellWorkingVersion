@@ -53,6 +53,26 @@
                         </div>
                     </div>
 
+                    <template if:false={hasSession}>
+                        <div class="ctx-guide">
+                            <p class="ctx-guide-title">What happens next</p>
+                            <ol class="ctx-guide-steps">
+                                <li class="ctx-guide-step">
+                                    <span class="ctx-guide-icon"><lightning-icon icon-name="utility:touch_action" size="x-small"></lightning-icon></span>
+                                    <span><strong>Pick an action</strong><span class="ctx-guide-desc">Copy, align or remove rules on {targetAlias}.</span></span>
+                                </li>
+                                <li class="ctx-guide-step">
+                                    <span class="ctx-guide-icon"><lightning-icon icon-name="utility:search" size="x-small"></lightning-icon></span>
+                                    <span><strong>Check target</strong><span class="ctx-guide-desc">Lists every decomposition and enrichment rule that differs.</span></span>
+                                </li>
+                                <li class="ctx-guide-step">
+                                    <span class="ctx-guide-icon"><lightning-icon icon-name="utility:check" size="x-small"></lightning-icon></span>
+                                    <span><strong>Tick, review and apply</strong><span class="ctx-guide-desc">Nothing is written until you confirm the review.</span></span>
+                                </li>
+                            </ol>
+                        </div>
+                    </template>
+
                     <template if:true={hasSession}>
                         <div class="ctx-results">
                             <div class="ctx-stats">

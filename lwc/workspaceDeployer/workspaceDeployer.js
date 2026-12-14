@@ -58,6 +58,10 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
     addOrgInstanceUrl = "";
     confirmMode = "deploy";
     bannerTimer;
+    expandedIds = {};
+    deltaSearch = "";
+    mapSearch = "";
+    mapChangesOnly = false;
     authFailedById = {};
     pendingAuthRole;
 
@@ -404,20 +408,111 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
     }
 
     get filteredDiffs() {
+        const needle = (this.deltaSearch || "").trim().toLowerCase();
         const rows = (this.diffs || []).filter((row) => {
             const kindOk = !this.filterKind || row.kind === this.filterKind;
             const changeOk = !this.filterChange || row.changeType === this.filterChange;
-            return kindOk && changeOk;
+            const textOk =
+                !needle ||
+                [row.recordName, row.swimlane, row.kind, row.globalKey, row.differingFields, row.notes]
+                    .join(" ")
+                    .toLowerCase()
+                    .indexOf(needle) >= 0;
+            return kindOk && changeOk && textOk;
         });
-        if (!this.nameSort) {
-            return rows;
+        if (this.nameSort) {
+            const direction = this.nameSort === "asc" ? 1 : -1;
+            rows.sort(
+                (a, b) =>
+                    direction *
+                    (a.recordName || "").localeCompare(b.recordName || "", undefined, { numeric: true, sensitivity: "base" })
+            );
         }
-        const direction = this.nameSort === "asc" ? 1 : -1;
-        return rows.sort(
-            (a, b) =>
-                direction *
-                (a.recordName || "").localeCompare(b.recordName || "", undefined, { numeric: true, sensitivity: "base" })
-        );
+        return rows.map((row) => this.rowView(row));
+    }
+
+    rowView(row) {
+        const expanded = Boolean(this.expandedIds[row.id]);
+        const fields = this.splitFields(row.differingFields);
+        return {
+            ...row,
+            expanded,
+            groupClass: expanded ? "wd-rowgroup wd-rowgroup_open" : "wd-rowgroup",
+            ariaExpanded: expanded ? "true" : "false",
+            toggleTitle: expanded ? "Hide details" : "Show details",
+            fieldChips: fields,
+            fieldPreview: fields.slice(0, 3),
+            fieldMore: fields.length > 3 ? "+" + (fields.length - 3) : "",
+            hasFields: fields.length > 0,
+            hasSourceRecord: Boolean(row.sourceId),
+            hasTargetRecord: Boolean(row.targetId)
+        };
+    }
+
+    splitFields(value) {
+        return String(value || "")
+            .split(/[,;]\s*/)
+            .map((label) => label.trim())
+            .filter((label) => label)
+            .map((label, idx) => ({ key: idx + "|" + label, label }));
+    }
+
+    get sourceSideLabel() {
+        return "Source · " + this.aliasFor(this.sourceId);
+    }
+
+    get targetSideLabel() {
+        return "Target · " + this.aliasFor(this.targetId);
+    }
+
+    get toggleAllLabel() {
+        const rows = this.filteredDiffs;
+        return rows.length > 0 && rows.every((row) => row.expanded) ? "Collapse all" : "Expand all";
+    }
+
+    handleToggleRow(event) {
+        const id = event.currentTarget.dataset.id;
+        this.expandedIds = { ...this.expandedIds, [id]: !this.expandedIds[id] };
+    }
+
+    handleToggleAll() {
+        const rows = this.filteredDiffs;
+        const open = !rows.every((row) => row.expanded);
+        const next = {};
+        if (open) {
+            rows.forEach((row) => {
+                next[row.id] = true;
+            });
+        }
+        this.expandedIds = next;
+    }
+
+    openRowRecord(event) {
+        const { id, side } = event.currentTarget.dataset;
+        const row = (this.diffs || []).find((item) => item.id === id);
+        if (!row) {
+            return;
+        }
+        const url =
+            side === "target"
+                ? this.recordUrl(this.targetInstanceUrl, row.objectApiName, row.targetId)
+                : this.recordUrl(this.sourceInstanceUrl, row.objectApiName, row.sourceId);
+        if (url) {
+            window.open(url, "_blank");
+        }
+    }
+
+    async handleCopyKey(event) {
+        const key = event.currentTarget.dataset.key;
+        if (!key) {
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(key);
+            this.toast("Copied", key, "success");
+        } catch (e) {
+            this.toast("Copy not available", "Open the row details and select the key text instead.", "warning");
+        }
     }
 
     get nameSortIcon() {
@@ -539,7 +634,7 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
             return this.session.errorMessage || "See the banner above for why this run failed.";
         }
         if (this.diffs.length && !this.filteredDiffs.length) {
-            return "Clear Kind or Change filters to see every row.";
+            return "Clear the search, Kind or Change filters to see every row.";
         }
         return "No CREATE, UPDATE, EXTRA, ORDER, or CONTEXT rows for this workspace.";
     }
@@ -631,6 +726,43 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
     }
 
     get mapLanes() {
+        const needle = (this.mapSearch || "").trim().toLowerCase();
+        const filtering = Boolean(needle) || this.mapChangesOnly;
+        return this.allMapLanes
+            .map((lane) => {
+                const laneHit = Boolean(needle) && (lane.name || "").toLowerCase().indexOf(needle) >= 0;
+                const nodes = lane.nodes.filter((node) => {
+                    const changeOk = !this.mapChangesOnly || node.change !== "MATCH" || node.hasDetails;
+                    const textOk = !needle || laneHit || ((node.name || "") + " " + (node.kind || "")).toLowerCase().indexOf(needle) >= 0;
+                    return changeOk && textOk;
+                });
+                const changed = lane.nodes.filter((node) => node.change !== "MATCH" || node.hasDetails).length;
+                return {
+                    ...lane,
+                    nodes,
+                    countLabel: filtering ? nodes.length + " of " + lane.nodes.length : String(lane.nodes.length),
+                    changedLabel: changed ? changed + " changed" : ""
+                };
+            })
+            .filter((lane) => !filtering || lane.nodes.length > 0 || lane.change !== "MATCH");
+    }
+
+    get hasVisibleLanes() {
+        return this.mapLanes.length > 0;
+    }
+
+    get mapSummary() {
+        const lanes = this.allMapLanes;
+        let nodes = 0;
+        let changed = 0;
+        lanes.forEach((lane) => {
+            nodes += lane.nodes.length;
+            changed += lane.nodes.filter((node) => node.change !== "MATCH" || node.hasDetails).length;
+        });
+        return lanes.length + " swimlanes · " + nodes + " steps and scenarios · " + changed + " with changes";
+    }
+
+    get allMapLanes() {
         const raw = this.session && this.session.workspaceMapJson;
         if (!raw) {
             return [];
@@ -660,6 +792,7 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
                         targetId: node.targetId,
                         hasDetails: (node.details || []).length > 0,
                         nodeClass: "wd-draw-node wd-draw-node_" + nodeChange,
+                        kindClass: "wd-node-kind wd-node-kind_" + String(node.kind || "").toLowerCase().replace(/[^a-z]/g, ""),
                         changeClass: "wd-pill wd-pill_" + nodeChange,
                         details: (node.details || []).map((detail, idx) => ({
                             key: (node.name || "") + "|" + idx,
@@ -676,7 +809,7 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
     }
 
     get hasMapLanes() {
-        return this.mapLanes.length > 0;
+        return this.allMapLanes.length > 0;
     }
 
     get previewRows() {
@@ -848,7 +981,11 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
     }
 
     stepClass(step) {
-        return this.currentStep === step ? "wd-step wd-step_on" : "wd-step";
+        const current = this.currentStep;
+        if (current === step) {
+            return "wd-step wd-step_on";
+        }
+        return current > step ? "wd-step wd-step_done" : "wd-step";
     }
 
     countType(changeType) {
@@ -1060,6 +1197,61 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
 
     handleChangeFilter(event) {
         this.filterChange = event.detail.value;
+    }
+
+    // KPI cards double as one-click Change filters. Clicking the active card clears the filter.
+    handleKpiFilter(event) {
+        const value = event.currentTarget.dataset.value;
+        this.filterChange = this.filterChange === value ? "" : value;
+    }
+
+    kpiClass(value, tone) {
+        return "wd-kpi wd-kpi_" + tone + (this.filterChange === value ? " wd-kpi_active" : "");
+    }
+
+    get kpiCreateClass() {
+        return this.kpiClass("CREATE", "create");
+    }
+
+    get kpiUpdateClass() {
+        return this.kpiClass("UPDATE", "update");
+    }
+
+    get kpiExtraClass() {
+        return this.kpiClass("EXTRA", "extra");
+    }
+
+    get kpiSelectedClass() {
+        return "wd-kpi wd-kpi_selected";
+    }
+
+    get showFloatBar() {
+        return this.hasSession && this.activeTab === "delta" && this.selectedCount > 0;
+    }
+
+    get floatBarClass() {
+        return this.showFloatBar ? "wd-float wd-float_on" : "wd-float";
+    }
+
+    get floatBarHidden() {
+        return this.showFloatBar ? "false" : "true";
+    }
+
+    get ruleCheckWarning() {
+        const summary = (this.session && this.session.resultSummary) || "";
+        const marker = "Not checked: ";
+        const at = summary.indexOf(marker);
+        if (at < 0) {
+            return "";
+        }
+        // The compare summary ends with ". <timings>"; a later deploy appends " · <result>".
+        const text = summary.substring(at + marker.length).split(" · ")[0];
+        const end = text.lastIndexOf(". ");
+        return (end > 0 ? text.substring(0, end) : text).trim();
+    }
+
+    get floatBarText() {
+        return this.selectedCount === 1 ? "row ticked to deploy" : "rows ticked to deploy";
     }
 
     handleHeaderChange(event) {
@@ -1301,6 +1493,35 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
 
     handleAuthMethod(event) {
         this.authMethod = event.detail.value;
+    }
+
+    handleAuthMethodTile(event) {
+        this.authMethod = event.currentTarget.dataset.value;
+    }
+
+    get authMethodTiles() {
+        const tiles = [
+            { value: "session", label: "Access token", text: "Paste the Instance URL and token from the sf CLI.", icon: "utility:key" },
+            { value: "oauth", label: "Log in to this org", text: "Opens the Salesforce login page for that org.", icon: "utility:login" },
+            { value: "password", label: "Username + password", text: "Username, password and security token.", icon: "utility:user" }
+        ];
+        return tiles.map((tile) => ({
+            ...tile,
+            selected: tile.value === this.authMethod ? "true" : "false",
+            className: "wd-method" + (tile.value === this.authMethod ? " wd-method_on" : "")
+        }));
+    }
+
+    handleDeltaSearch(event) {
+        this.deltaSearch = event.detail.value || "";
+    }
+
+    handleMapSearch(event) {
+        this.mapSearch = event.detail.value || "";
+    }
+
+    handleMapChangesOnly(event) {
+        this.mapChangesOnly = event.target.checked;
     }
 
     handleAuthField(event) {
@@ -1880,7 +2101,7 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
             return "Fulfillment Workspace Item Name is an auto-number and cannot be set. Hard-refresh Workspace Deployer and deploy again.";
         }
         if (lower.includes("integrationdefinitionnameid")) {
-            return "This Callout step needs IntegrationProviderDef on Bell-Dev. The latest app copies it by DeveloperName. Compare again, then Deploy.";
+            return "This Callout step needs IntegrationProviderDef on the target org. The latest app copies it by DeveloperName. Compare again, then Deploy.";
         }
         if (lower.includes("too many soql queries")) {
             return "Select All hit the Salesforce 200-SOQL limit in one job. Hard-refresh, Compare, then Deploy selected — the app now applies rows in chained batches.";
