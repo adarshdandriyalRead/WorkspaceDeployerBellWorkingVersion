@@ -31,6 +31,31 @@ const COLUMNS = [
 
 const same = (a, b) => (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
 
+// Order matters: the first matching prefix wins.
+const KINDS = [
+    { prefix: "Create attribute", kind: "Attribute", icon: "utility:add" },
+    { prefix: "Update ", kind: "Fields", icon: "utility:edit" },
+    { prefix: "Add tag", kind: "Tag", icon: "utility:topic" },
+    { prefix: "Map in", kind: "Mapping", icon: "utility:link" },
+    { prefix: "Change input", kind: "Mapping", icon: "utility:link" },
+    { prefix: "Hydrate", kind: "Hydration", icon: "utility:hierarchy" },
+    { prefix: "Remove", kind: "Remove", icon: "utility:delete" }
+];
+
+const KIND_CLASS = {
+    Attribute: "ctx-kind_attr",
+    Fields: "ctx-kind_fields",
+    Tag: "ctx-kind_tag",
+    Mapping: "ctx-kind_map",
+    Hydration: "ctx-kind_hyd",
+    Remove: "ctx-kind_remove"
+};
+
+const changeKind = (text) => {
+    const hit = KINDS.find((one) => text.startsWith(one.prefix)) || { kind: "Change", icon: "utility:record" };
+    return { kind: hit.kind, icon: hit.icon, kindClass: `ctx-kind ${KIND_CLASS[hit.kind] || ""}` };
+};
+
 export default class WdContextDeployer extends LightningElement {
     @api sourceId;
     @api targetId;
@@ -430,6 +455,37 @@ export default class WdContextDeployer extends LightningElement {
     get selectedRows() {
         const wanted = new Set(this.selectedIds);
         return this.rows.filter((row) => wanted.has(row.id));
+    }
+
+    get reviewRows() {
+        return this.selectedRows.map((row) => {
+            const lines = String(row.differingFields || "")
+                .split("\n")
+                .map((text) => text.trim())
+                .filter((text) => text)
+                .map((text, index) => ({ key: `${row.id}-${index}`, text, ...changeKind(text) }));
+            return {
+                ...row,
+                lines,
+                lineCount: lines.length,
+                cardClass: this.isDelete ? "ctx-rv ctx-rv_delete" : "ctx-rv"
+            };
+        });
+    }
+
+    get reviewTotals() {
+        const counts = {};
+        this.reviewRows.forEach((row) =>
+            row.lines.forEach((line) => {
+                counts[line.kind] = (counts[line.kind] || 0) + 1;
+            })
+        );
+        const nodes = new Set(this.selectedRows.map((row) => row.node));
+        return {
+            attributes: this.selectedRows.length,
+            nodes: nodes.size,
+            kinds: Object.keys(counts).map((kind) => ({ kind, count: counts[kind], className: `ctx-kind ${KIND_CLASS[kind] || ""}` }))
+        };
     }
 
     get reviewDisabled() {

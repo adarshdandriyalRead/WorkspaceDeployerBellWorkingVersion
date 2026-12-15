@@ -405,6 +405,15 @@
         <unique>false</unique>
     </fields>
     <fields>
+        <fullName>Parts_Json__c</fullName>
+        <description>Decomposition Rule Deployer: the parts of this rule row (rule fields, execution rule, enrichment rules) and which ones the user ticked.</description>
+        <label>Parts JSON</label>
+        <length>131072</length>
+        <trackTrending>false</trackTrending>
+        <type>LongTextArea</type>
+        <visibleLines>3</visibleLines>
+    </fields>
+    <fields>
         <fullName>Record_Name__c</fullName>
         <externalId>false</externalId>
         <label>Record Name</label>

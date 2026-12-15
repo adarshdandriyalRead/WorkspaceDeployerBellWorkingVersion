@@ -245,6 +245,11 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>true</editable>
+        <field>WD_Diff_Item__c.Parts_Json__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>true</editable>
         <field>WD_Diff_Item__c.Object_Api_Name__c</field>
         <readable>true</readable>
     </fieldPermissions>

@@ -93,8 +93,38 @@
                                     </lightning-button-group>
                                     <lightning-input class="ctx-search" type="search" label="Filter rules" variant="label-hidden" placeholder="Filter by rule, product or note" value={filterText} onchange={handleFilter}></lightning-input>
                                     <lightning-input class="ctx-held" type="toggle" label="Show held rows" checked={showHeld} onchange={handleShowHeld} message-toggle-active="" message-toggle-inactive=""></lightning-input>
+                                    <lightning-button-menu label="Parts" icon-name="utility:settings" alternative-text="Choose parts on ticked rows" onselect={handlePartsMenu} disabled={reviewDisabled} menu-alignment="auto">
+                                        <lightning-menu-item value="skipCondition" label="Skip the execution rule on ticked rows"></lightning-menu-item>
+                                        <lightning-menu-item value="enrichOnly" label="Enrichment rules only on ticked rows"></lightning-menu-item>
+                                        <lightning-menu-item value="all" label="Deploy every part on ticked rows"></lightning-menu-item>
+                                    </lightning-button-menu>
                                     <lightning-button class="ctx-review" variant={confirmVariant} label={reviewLabel} icon-name="utility:check" onclick={openReview} disabled={reviewDisabled}></lightning-button>
                                 </div>
+                                <template if:true={partsPanel}>
+                                    <div class="ctx-parts" role="region" aria-label="Parts of the rule">
+                                        <div class="ctx-parts-head">
+                                            <lightning-icon icon-name="utility:list" size="x-small"></lightning-icon>
+                                            <span class="ctx-parts-title">Choose what to deploy: {partsPanel.title}</span>
+                                            <lightning-button variant="base" label="Tick all" onclick={tickAllParts} disabled={busy}></lightning-button>
+                                            <lightning-button-icon icon-name="utility:close" variant="bare" alternative-text="Close parts" onclick={closeParts}></lightning-button-icon>
+                                        </div>
+                                        <div class="ctx-parts-groups">
+                                            <template for:each={partsPanel.groups} for:item="group">
+                                                <div key={group.name} class="ctx-parts-group">
+                                                    <p class="ctx-parts-group-name">{group.name}</p>
+                                                    <template for:each={group.parts} for:item="part">
+                                                        <div key={part.id} class="ctx-part">
+                                                            <lightning-input type="checkbox" label={part.label} checked={part.checked} disabled={part.disabled} data-id={part.id} onchange={handlePartToggle}></lightning-input>
+                                                            <template if:true={part.detail}><span class="ctx-part-detail">{part.detail}</span></template>
+                                                            <template if:true={part.hint}><span class="ctx-part-hint">{part.hint}</span></template>
+                                                            <template if:true={part.showWarning}><p class="ctx-part-warn">{part.warning}</p></template>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
                                 <div class="ctx-table">
                                     <lightning-datatable
                                         key-field="id"
@@ -102,6 +132,7 @@
                                         columns={columns}
                                         selected-rows={selectedIds}
                                         onrowselection={handleRowSelection}
+                                        onrowaction={handleRowAction}
                                         wrap-text-max-lines="6"
                                         column-widths-mode="auto"
                                     ></lightning-datatable>
@@ -123,15 +154,78 @@
                             <lightning-icon icon-name="utility:warning" size="x-small" variant="warning"></lightning-icon>
                             <span>{confirmWarning}</span>
                         </div>
-                        <ul class="ctx-list">
-                            <template for:each={selectedRows} for:item="row">
-                                <li key={row.id}>
-                                    <strong>{row.recordName}</strong> <span class="ctx-ver">{row.swimlane}</span>
+                        <div class="ctx-rv-totals">
+                            <span class="ctx-rv-total"><span class="ctx-num">{reviewTotals.rules}</span><span class="ctx-lbl">Rule(s)</span></span>
+                            <span class="ctx-rv-total ctx-rv-total_go"><span class="ctx-num">{reviewTotals.chosen}</span><span class="ctx-lbl">Parts to deploy</span></span>
+                            <span class="ctx-rv-total ctx-rv-total_off"><span class="ctx-num">{reviewTotals.skipped}</span><span class="ctx-lbl">Parts left out</span></span>
+                            <span class="ctx-rv-hint">Only the parts under <strong>Will deploy</strong> are written. Use Back to change your choice.</span>
+                        </div>
+                        <template for:each={selectedRows} for:item="row">
+                            <article key={row.id} class={row.reviewClass}>
+                                <header class="ctx-rv-head">
+                                    <span class="ctx-rv-name">{row.recordName}</span>
+                                    <span class="ctx-ver">{row.swimlane}</span>
                                     <span class="ctx-change">{row.changeType}</span>
+                                    <template if:true={row.hasParts}>
+                                        <span class="ctx-rv-count">{row.chosenCount} of {row.partsCount} parts</span>
+                                    </template>
+                                </header>
+                                <template if:true={row.hasParts}>
+                                    <div class="ctx-rv-cols">
+                                        <div class="ctx-rv-col ctx-rv-col_go">
+                                            <p class="ctx-rv-col-title">
+                                                <lightning-icon icon-name="utility:success" size="xx-small" variant="success"></lightning-icon>
+                                                Will deploy ({row.chosenCount})
+                                            </p>
+                                            <template if:true={row.hasChosen}>
+                                                <ul>
+                                                    <template for:each={row.chosenParts} for:item="part">
+                                                        <li key={part.key} class="ctx-rv-item">
+                                                            <span class="ctx-rv-group">{part.groupName}</span>
+                                                            <span class="ctx-rv-label">{part.label}</span>
+                                                            <template if:true={part.detail}><span class="ctx-rv-detail">{part.detail}</span></template>
+                                                        </li>
+                                                    </template>
+                                                </ul>
+                                            </template>
+                                            <template if:false={row.hasChosen}><p class="ctx-rv-none">Nothing ticked on this rule.</p></template>
+                                        </div>
+                                        <div class="ctx-rv-col ctx-rv-col_off">
+                                            <p class="ctx-rv-col-title">
+                                                <lightning-icon icon-name="utility:dash" size="xx-small"></lightning-icon>
+                                                Left out ({row.skippedCount})
+                                            </p>
+                                            <template if:true={row.hasSkipped}>
+                                                <ul>
+                                                    <template for:each={row.skippedParts} for:item="part">
+                                                        <li key={part.key} class="ctx-rv-item">
+                                                            <span class="ctx-rv-group">{part.groupName}</span>
+                                                            <span class="ctx-rv-label">{part.label}</span>
+                                                            <template if:true={part.detail}><span class="ctx-rv-detail">{part.detail}</span></template>
+                                                        </li>
+                                                    </template>
+                                                </ul>
+                                            </template>
+                                            <template if:false={row.hasSkipped}><p class="ctx-rv-none">Nothing left out.</p></template>
+                                        </div>
+                                    </div>
+                                </template>
+                                <template if:false={row.hasParts}>
                                     <p class="ctx-actions">{row.differingFields}</p>
-                                </li>
-                            </template>
-                        </ul>
+                                </template>
+                                <template if:true={row.hasWarning}>
+                                    <p class="ctx-rv-warn"><lightning-icon icon-name="utility:warning" size="xx-small" variant="error"></lightning-icon>{row.warningText}</p>
+                                </template>
+                            </article>
+                        </template>
+                        <template if:true={emptyPartRows}>
+                            <div class="ctx-alert" role="alert"><lightning-icon icon-name="utility:error" size="x-small" variant="error"></lightning-icon><span>Every part is unticked on: {emptyPartRows}. Tick at least one part, or untick the row.</span></div>
+                        </template>
+                        <template if:true={hasWarnings}>
+                            <div class="ctx-ack">
+                                <lightning-input type="checkbox" label="I understand: the rules marked in red will be created with no execution rule." checked={warnAck} onchange={handleWarnAck}></lightning-input>
+                            </div>
+                        </template>
                     </div>
                 </template>
             </div>
@@ -139,7 +233,7 @@
             <footer class="slds-modal__footer ctx-foot">
                 <template if:true={confirming}>
                     <lightning-button label="Back" onclick={backFromReview} disabled={busy}></lightning-button>
-                    <lightning-button class="slds-m-left_x-small" variant={confirmVariant} label={confirmLabel} onclick={confirmApply} disabled={busy}></lightning-button>
+                    <lightning-button class="slds-m-left_x-small" variant={confirmVariant} label={confirmLabel} onclick={confirmApply} disabled={confirmDisabled}></lightning-button>
                 </template>
                 <template if:false={confirming}>
                     <lightning-button label="Close" onclick={close}></lightning-button>

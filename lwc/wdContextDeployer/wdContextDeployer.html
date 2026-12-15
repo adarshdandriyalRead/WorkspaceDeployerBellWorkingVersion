@@ -192,18 +192,44 @@
                             <lightning-icon icon-name="utility:warning" size="x-small" variant="warning"></lightning-icon>
                             <span>{confirmWarning}</span>
                         </div>
+                        <div class="ctx-rv-totals">
+                            <span class="ctx-rv-total"><span class="ctx-num">{reviewTotals.attributes}</span><span class="ctx-lbl">Attribute(s)</span></span>
+                            <span class="ctx-rv-total ctx-rv-total_nodes"><span class="ctx-num">{reviewTotals.nodes}</span><span class="ctx-lbl">Node(s)</span></span>
+                            <div class="ctx-rv-kinds">
+                                <template for:each={reviewTotals.kinds} for:item="k">
+                                    <span key={k.kind} class={k.className}>{k.count} × {k.kind}</span>
+                                </template>
+                            </div>
+                        </div>
                         <template if:true={confirmPairing}>
-                            <p class="ctx-confirm-pairs"><strong>Pairing:</strong> {confirmPairing}</p>
+                            <p class="ctx-rv-pairing">
+                                <lightning-icon icon-name="utility:link" size="xx-small"></lightning-icon>
+                                <span><strong>Pairing:</strong> {confirmPairing}</span>
+                            </p>
                         </template>
-                        <ul class="ctx-list">
-                            <template for:each={selectedRows} for:item="row">
-                                <li key={row.id}>
-                                    <strong>{row.node} / {row.attribute}</strong>
-                                    <span class="ctx-change">{row.changeType}</span>
-                                    <p class="ctx-actions">{row.differingFields}</p>
-                                </li>
+                        <div class="ctx-rv-grid">
+                            <template for:each={reviewRows} for:item="row">
+                                <article key={row.id} class={row.cardClass}>
+                                    <header class="ctx-rv-head">
+                                        <span class="ctx-rv-node">{row.node}</span>
+                                        <span class="ctx-rv-name">{row.attribute}</span>
+                                        <span class="ctx-change">{row.changeType}</span>
+                                        <span class="ctx-rv-count">{row.lineCount} change(s)</span>
+                                    </header>
+                                    <ul class="ctx-rv-lines">
+                                        <template for:each={row.lines} for:item="line">
+                                            <li key={line.key} class="ctx-rv-line">
+                                                <span class={line.kindClass}>
+                                                    <lightning-icon icon-name={line.icon} size="xx-small"></lightning-icon>
+                                                    {line.kind}
+                                                </span>
+                                                <span class="ctx-rv-text">{line.text}</span>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </article>
                             </template>
-                        </ul>
+                        </div>
                     </div>
                 </template>
             </div>

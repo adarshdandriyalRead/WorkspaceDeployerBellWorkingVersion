@@ -6,8 +6,8 @@
  * @group P2O Team
  * @description Reuses WD_Deploy_Session__c (status, counts, summary) and WD_Diff_Item__c (one row per rule). The run
  * settings live in the session's Workspace_Map_Json__c as {"type":"decomp","mode":..}. Deploy re-reads both orgs and
- * re-plans the ticked rules, so it always writes against the target as it is now. Every callout runs before the
- * first DML of the job.
+ * re-plans the ticked rules, so it always writes against the target as it is now, and leaves out the parts the user
+ * unticked. Every callout runs before the first DML of the job.
  */
 public with sharing class WD_DecompJob implements Queueable, Database.AllowsCallouts {
 	/** @description Workspace_Map_Json__c type marker for decomposition sessions. */
@@ -148,8 +148,9 @@ public with sharing class WD_DecompJob implements Queueable, Database.AllowsCall
 		WD_RecordUtil.assertUpdate(WD_Diff_Item__c.SObjectType);
 		List<WD_Diff_Item__c> rows = new List<WD_Diff_Item__c>();
 		Set<String> keys = new Set<String>();
+		Map<String, Set<String>> skipped = new Map<String, Set<String>>();
 		for (WD_Diff_Item__c row : [
-			SELECT Id, Item_Key__c, Record_Name__c, Change_Type__c, Selected__c, Deploy_Status__c, Target_Id__c
+			SELECT Id, Item_Key__c, Record_Name__c, Change_Type__c, Selected__c, Deploy_Status__c, Target_Id__c, Parts_Json__c
 			FROM WD_Diff_Item__c
 			WHERE Session__c = :session.Id AND Selected__c = true
 			ORDER BY Sort_Order__c
@@ -157,17 +158,16 @@ public with sharing class WD_DecompJob implements Queueable, Database.AllowsCall
 			if (WD_DecompRows.isDeployable(row)) {
 				rows.add(row);
 				keys.add(row.Item_Key__c);
+				skipped.put(row.Item_Key__c, WD_DecompParts.skipped(row.Parts_Json__c));
 			}
 		}
 		if (rows.isEmpty()) {
 			throw new WD_Types.AppException('Tick at least one row, then deploy.');
 		}
 		WD_OrgPort targetPort = WD_OrgGateway.portFor(session.Target_Connection__c);
-		WD_DecompPlanner.Result result = WD_DecompPlanner.build(
-			new WD_DecompPlanner.Scope(cfg.mode, keys),
-			sourcePort(session, cfg.mode),
-			targetPort
-		);
+		WD_DecompPlanner.Scope scope = new WD_DecompPlanner.Scope(cfg.mode, keys);
+		scope.skipped = skipped;
+		WD_DecompPlanner.Result result = WD_DecompPlanner.build(scope, sourcePort(session, cfg.mode), targetPort);
 		List<WD_DecompPlanner.Plan> plans = new List<WD_DecompPlanner.Plan>();
 		for (WD_DecompPlanner.Plan one : result.plans) {
 			if (one.change != WD_Constants.CHANGE_HOLD) {

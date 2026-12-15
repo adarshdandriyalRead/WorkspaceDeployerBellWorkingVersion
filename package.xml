@@ -23,6 +23,8 @@
         <members>WD_DecompDeployerTest</members>
         <members>WD_DecompGraph</members>
         <members>WD_DecompJob</members>
+        <members>WD_DecompParts</members>
+        <members>WD_DecompPartsTest</members>
         <members>WD_DecompPlanner</members>
         <members>WD_DecompRefs</members>
         <members>WD_DecompRows</members>

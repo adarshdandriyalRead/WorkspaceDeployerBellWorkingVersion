@@ -901,3 +901,163 @@
         transition: none !important;
     }
 }
+
+/* Review: one card per ticked attribute, every change labelled by kind */
+.ctx-rv-totals {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.ctx-rv-total {
+    display: flex;
+    flex-direction: column;
+    min-width: 7.5rem;
+    padding: 0.4rem 0.9rem;
+    border-left: 4px solid #0b5cab;
+    border-radius: 0.5rem;
+    background: #eef4ff;
+}
+
+.ctx-rv-total_nodes {
+    border-left-color: #5a1ba9;
+    background: #f5efff;
+}
+
+.ctx-rv-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.ctx-rv-pairing {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+    padding: 0.45rem 0.75rem;
+    border: 1px solid #c9d7e8;
+    border-radius: 0.5rem;
+    background: #f5f8fc;
+    font-size: 0.8125rem;
+    color: #0b5cab;
+}
+
+.ctx-rv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr));
+    gap: 0.75rem;
+}
+
+.ctx-rv {
+    border: 1px solid #dfe7f1;
+    border-left: 4px solid #2e844a;
+    border-radius: 0.6rem;
+    background: #fff;
+    overflow: hidden;
+}
+
+.ctx-rv_delete {
+    border-left-color: #ba0517;
+}
+
+.ctx-rv-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.85rem;
+    background: #f5f8fc;
+    border-bottom: 1px solid #e6edf5;
+}
+
+.ctx-rv-node {
+    padding: 0.05rem 0.5rem;
+    border-radius: 0.3rem;
+    background: #032d60;
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 700;
+}
+
+.ctx-rv-name {
+    font-weight: 700;
+    color: #032d60;
+    word-break: break-word;
+}
+
+.ctx-rv-count {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: #5c5c5c;
+}
+
+.ctx-rv-lines {
+    padding: 0.5rem 0.85rem 0.6rem;
+}
+
+.ctx-rv-line {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.6rem;
+    padding: 0.3rem 0;
+    border-bottom: 1px dashed #eef2f7;
+}
+
+.ctx-rv-line:last-child {
+    border-bottom: none;
+}
+
+.ctx-rv-text {
+    font-size: 0.8125rem;
+    color: #181818;
+    word-break: break-word;
+}
+
+.ctx-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    justify-self: start;
+    padding: 0.1rem 0.5rem;
+    border-radius: 999px;
+    background: #f3f3f3;
+    color: #3e3e3c;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    white-space: nowrap;
+    --slds-c-icon-color-foreground-default: currentColor;
+}
+
+.ctx-kind_attr {
+    background: #ebf7e6;
+    color: #2e844a;
+}
+
+.ctx-kind_fields {
+    background: #fef1e7;
+    color: #a96404;
+}
+
+.ctx-kind_tag {
+    background: #eef4ff;
+    color: #0b5cab;
+}
+
+.ctx-kind_map {
+    background: #f5efff;
+    color: #5a1ba9;
+}
+
+.ctx-kind_hyd {
+    background: #e6f7f7;
+    color: #056764;
+}
+
+.ctx-kind_remove {
+    background: #fef1ee;
+    color: #ba0517;
+}

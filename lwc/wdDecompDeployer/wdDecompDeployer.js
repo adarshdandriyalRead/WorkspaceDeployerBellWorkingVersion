@@ -2,7 +2,8 @@ import { LightningElement, api, track } from "lwc";
 import { ShowToastEvent } from "lightning/platformShowToastEvent";
 import LightningConfirm from "lightning/confirm";
 import startCheck from "@salesforce/apex/WD_DecompDeployerCtrl.startCheck";
-import saveSelection from "@salesforce/apex/WD_DecompDeployerCtrl.saveSelection";
+import saveChoices from "@salesforce/apex/WD_DecompDeployerCtrl.saveChoices";
+import listParts from "@salesforce/apex/WD_DecompDeployerCtrl.listParts";
 import startApply from "@salesforce/apex/WD_DecompDeployerCtrl.startApply";
 import getSession from "@salesforce/apex/WD_WorkspaceDeployerCtrl.getSession";
 import listDiffs from "@salesforce/apex/WD_WorkspaceDeployerCtrl.listDiffs";
@@ -10,6 +11,9 @@ import listDiffs from "@salesforce/apex/WD_WorkspaceDeployerCtrl.listDiffs";
 const POLL_MS = 2500;
 const RUNNING = ["Comparing", "Deploying"];
 const APPLIED = ["Created", "Updated", "Deleted"];
+const RULE_PART = "rule";
+const CONDITION_PART = "condition";
+const ENRICHMENT_GROUP = "Enrichment rules";
 
 const MODES = [
     { value: "create", label: "Create", icon: "utility:add", text: "Copy rules the target is missing, with their enrichment rules and condition." },
@@ -21,6 +25,12 @@ const COLUMNS = [
     { label: "Source → Destination", fieldName: "swimlane", initialWidth: 220, wrapText: true },
     { label: "Rule", fieldName: "recordName", initialWidth: 220, wrapText: true },
     { label: "Change", fieldName: "changeType", initialWidth: 95, cellAttributes: { class: { fieldName: "changeClass" } } },
+    {
+        label: "Parts",
+        type: "button",
+        initialWidth: 130,
+        typeAttributes: { label: { fieldName: "partsLabel" }, name: "parts", variant: "base", disabled: { fieldName: "partsDisabled" } }
+    },
     { label: "What will change", fieldName: "differingFields", wrapText: true },
     { label: "Why held / notes", fieldName: "notes", wrapText: true },
     { label: "Result", fieldName: "resultLabel", initialWidth: 95, cellAttributes: { class: { fieldName: "resultClass" } } },
@@ -46,6 +56,10 @@ export default class WdDecompDeployer extends LightningElement {
     confirming = false;
     pollId;
     columns = COLUMNS;
+    partsByRow = {};
+    offByRow = {};
+    partsRowId;
+    warnAck = false;
 
     disconnectedCallback() {
         this.stopPoll();
@@ -94,16 +108,207 @@ export default class WdDecompDeployer extends LightningElement {
 
     get visibleRows() {
         const needle = (this.filterText || "").trim().toLowerCase();
-        return this.rows.filter((row) => (this.showHeld || !row.held) && (!needle || row.searchText.includes(needle)));
+        return this.rows
+            .filter((row) => (this.showHeld || !row.held) && (!needle || row.searchText.includes(needle)))
+            .map((row) => ({ ...row, ...this.partsBadge(row), differingFields: this.chosenChanges(row) }));
     }
 
     get selectedRows() {
         const wanted = new Set(this.selectedIds);
-        return this.rows.filter((row) => wanted.has(row.id));
+        return this.rows.filter((row) => wanted.has(row.id)).map((row) => this.reviewRow(row));
     }
 
     get reviewDisabled() {
         return this.busy || this.selectedIds.length === 0;
+    }
+
+    // ---------- parts ----------
+
+    partsOf(rowId) {
+        return this.partsByRow[rowId] || [];
+    }
+
+    // A locked part always goes; in Delete mode a ticked rule takes every enrichment rule with it.
+    partOn(rowId, part) {
+        const off = this.offByRow[rowId] || [];
+        if (part.locked) {
+            return true;
+        }
+        if (part.followsRule && !off.includes(RULE_PART) && this.partsOf(rowId).some((p) => p.id === RULE_PART)) {
+            return true;
+        }
+        return !off.includes(part.id);
+    }
+
+    partForced(rowId, part) {
+        return part.locked || (part.followsRule && this.partOn(rowId, { id: RULE_PART }) && this.partsOf(rowId).some((p) => p.id === RULE_PART));
+    }
+
+    skippedParts(rowId) {
+        return this.partsOf(rowId).filter((part) => !this.partOn(rowId, part));
+    }
+
+    partsBadge(row) {
+        const parts = this.partsOf(row.id);
+        if (!parts.length || row.held || row.applied) {
+            return { partsLabel: parts.length ? `${parts.length} parts` : "—", partsDisabled: true };
+        }
+        const on = parts.filter((part) => this.partOn(row.id, part)).length;
+        return { partsLabel: on === parts.length ? `All ${on} parts` : `${on} of ${parts.length} parts`, partsDisabled: false };
+    }
+
+    // Only the ticked parts, one per line; rows without parts keep the check text.
+    chosenChanges(row) {
+        const parts = this.partsOf(row.id);
+        if (!parts.length || row.held || row.applied) {
+            return row.differingFields;
+        }
+        const on = parts.filter((part) => this.partOn(row.id, part));
+        return on.length ? on.map((part) => part.label + (part.detail ? `: ${part.detail}` : "")).join("\n") : "Nothing ticked";
+    }
+
+    reviewRow(row) {
+        const parts = this.partsOf(row.id);
+        const skipped = this.skippedParts(row.id);
+        const chosen = parts.filter((part) => this.partOn(row.id, part));
+        const warnings = skipped.filter((part) => part.warning).map((part) => part.warning);
+        const view = (part) => ({ key: part.id, label: part.label, detail: part.detail, groupName: part.groupName });
+        return {
+            ...row,
+            hasParts: parts.length > 0,
+            chosenParts: chosen.map(view),
+            chosenCount: chosen.length,
+            skippedParts: skipped.map(view),
+            skippedCount: skipped.length,
+            partsCount: parts.length,
+            hasSkipped: skipped.length > 0,
+            hasChosen: chosen.length > 0,
+            reviewClass: "ctx-rv" + (warnings.length ? " ctx-rv_warn" : "") + (parts.length > 0 && !chosen.length ? " ctx-rv_empty" : ""),
+            warningText: warnings.join(" "),
+            hasWarning: warnings.length > 0,
+            nothingTicked: parts.length > 0 && skipped.length === parts.length
+        };
+    }
+
+    get reviewTotals() {
+        const rows = this.selectedRows;
+        const chosen = rows.reduce((sum, row) => sum + row.chosenCount, 0);
+        const skipped = rows.reduce((sum, row) => sum + row.skippedCount, 0);
+        return { rules: rows.length, chosen, skipped, hasSkipped: skipped > 0 };
+    }
+
+    get partsPanel() {
+        const row = this.partsRowId && this.rows.find((r) => r.id === this.partsRowId);
+        if (!row) {
+            return null;
+        }
+        const groups = [];
+        this.partsOf(row.id).forEach((part) => {
+            let group = groups.find((g) => g.name === part.groupName);
+            if (!group) {
+                group = { name: part.groupName, parts: [] };
+                groups.push(group);
+            }
+            const on = this.partOn(row.id, part);
+            const forced = this.partForced(row.id, part);
+            group.parts.push({
+                ...part,
+                checked: on,
+                disabled: forced || this.busy,
+                hint: part.locked ? "Always deployed" : forced ? "Goes with the rule" : "",
+                showWarning: Boolean(part.warning) && !on
+            });
+        });
+        return { title: `${row.recordName} · ${row.swimlane}`, groups };
+    }
+
+    handleRowAction(event) {
+        if (event.detail.action.name === "parts") {
+            this.partsRowId = event.detail.row.id;
+        }
+    }
+
+    closeParts() {
+        this.partsRowId = undefined;
+    }
+
+    setOff(rowId, ids) {
+        this.offByRow = { ...this.offByRow, [rowId]: [...new Set(ids)] };
+    }
+
+    handlePartToggle(event) {
+        const id = event.target.dataset.id;
+        const off = (this.offByRow[this.partsRowId] || []).filter((one) => one !== id);
+        this.setOff(this.partsRowId, event.target.checked ? off : [...off, id]);
+        this.warnAck = false;
+    }
+
+    tickAllParts() {
+        this.setOff(this.partsRowId, []);
+    }
+
+    // Bulk choices apply to the ticked rows only.
+    handlePartsMenu(event) {
+        const choice = event.detail.value;
+        let changed = 0;
+        this.selectedIds.forEach((rowId) => {
+            const parts = this.partsOf(rowId);
+            const next = this.bulkOff(choice, parts, this.offByRow[rowId] || []);
+            if (next) {
+                this.setOff(rowId, next);
+                changed++;
+            }
+        });
+        this.warnAck = false;
+        const skippedRows = this.selectedIds.length - changed;
+        this.toast(
+            "Parts updated",
+            `${changed} ticked row(s) changed.` + (skippedRows ? ` ${skippedRows} row(s) have no matching part and were left as they are.` : ""),
+            changed ? "success" : "info"
+        );
+    }
+
+    bulkOff(choice, parts, off) {
+        if (choice === "all") {
+            return parts.length ? [] : null;
+        }
+        if (choice === "skipCondition") {
+            const cond = parts.find((part) => part.id === CONDITION_PART && !part.locked);
+            return cond ? [...off, cond.id] : null;
+        }
+        const enrichment = parts.filter((part) => part.groupName === ENRICHMENT_GROUP);
+        const others = parts.filter((part) => part.groupName !== ENRICHMENT_GROUP);
+        if (!enrichment.length || others.some((part) => part.locked)) {
+            return null;
+        }
+        return others.map((part) => part.id);
+    }
+
+    get hasWarnings() {
+        return this.selectedRows.some((row) => row.hasWarning);
+    }
+
+    get emptyPartRows() {
+        return this.selectedRows.filter((row) => row.nothingTicked).map((row) => row.recordName).join(", ");
+    }
+
+    get confirmDisabled() {
+        return this.busy || Boolean(this.emptyPartRows) || (this.hasWarnings && !this.warnAck);
+    }
+
+    handleWarnAck(event) {
+        this.warnAck = event.target.checked;
+    }
+
+    skippedJson() {
+        const out = {};
+        this.selectedIds.forEach((rowId) => {
+            const off = this.skippedParts(rowId).map((part) => part.id);
+            if (off.length) {
+                out[rowId] = off;
+            }
+        });
+        return JSON.stringify(out);
     }
 
     get reviewLabel() {
@@ -170,6 +375,10 @@ export default class WdDecompDeployer extends LightningElement {
         this.confirming = false;
         this.errorMessage = "";
         this.filterText = "";
+        this.partsByRow = {};
+        this.offByRow = {};
+        this.partsRowId = undefined;
+        this.warnAck = false;
     }
 
     async handleCheck() {
@@ -214,6 +423,8 @@ export default class WdDecompDeployer extends LightningElement {
     }
 
     openReview() {
+        this.warnAck = false;
+        this.partsRowId = undefined;
         this.confirming = true;
     }
 
@@ -237,7 +448,7 @@ export default class WdDecompDeployer extends LightningElement {
         this.busy = true;
         this.busyLabel = this.isDelete ? `Deleting on ${this.targetAlias}…` : `Deploying to ${this.targetAlias}…`;
         try {
-            await saveSelection({ sessionId: this.session.id, itemIds: this.selectedIds });
+            await saveChoices({ sessionId: this.session.id, itemIds: this.selectedIds, skippedJson: this.skippedJson() });
             this.session = await startApply({ sessionId: this.session.id });
             this.confirming = false;
             this.startPoll();
@@ -304,6 +515,25 @@ export default class WdDecompDeployer extends LightningElement {
             };
         });
         this.selectedIds = this.rows.filter((row) => row.selected && !row.held && !row.applied).map((row) => row.id);
+        await this.loadParts();
+    }
+
+    async loadParts() {
+        const raw = (await listParts({ sessionId: this.session.id })) || {};
+        const partsByRow = {};
+        const offByRow = {};
+        Object.keys(raw).forEach((rowId) => {
+            try {
+                const parts = JSON.parse(raw[rowId]) || [];
+                partsByRow[rowId] = parts;
+                offByRow[rowId] = parts.filter((part) => part.ticked === false && !part.locked).map((part) => part.id);
+            } catch (e) {
+                partsByRow[rowId] = [];
+            }
+        });
+        this.partsByRow = partsByRow;
+        this.offByRow = offByRow;
+        this.partsRowId = undefined;
     }
 
     changeClass(change) {

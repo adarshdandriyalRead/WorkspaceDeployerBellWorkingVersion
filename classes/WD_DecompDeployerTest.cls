@@ -7,11 +7,15 @@
  * @group P2O Team
  */
 @IsTest
-private class WD_DecompDeployerTest {
+public class WD_DecompDeployerTest {
     static final String COND_SRC = '{"apiName":"DFO_src_RS","Rules":[{"apiName":"DFO_src_RS","SequenceNumber":"1","Filter":"All"}]}';
     static final String COND_OLD = '{"Rules":[{"SequenceNumber":"1","Filter":"Any"}]}';
 
-    static User admin() {
+    /**
+     * @description Active System Administrator to run tests as.
+     * @return User
+     */
+    public static User admin() {
         return [
             SELECT Id
             FROM User
@@ -21,14 +25,20 @@ private class WD_DecompDeployerTest {
         ];
     }
 
-    static String fid(String prefix, Integer n) {
+    /**
+     * @description Fake 18-character Id.
+     * @param prefix Key prefix
+     * @param n Number
+     * @return Id text
+     */
+    public static String fid(String prefix, Integer n) {
         return prefix + '0000000000' + String.valueOf(n).leftPad(2, '0') + 'AAA';
     }
 
     /**
      * @description In-memory org that answers the deployer's queries, records writes and compiles conditions.
      */
-    class FakeOrg implements WD_OrgPort, WD_LightningRules {
+    public class FakeOrg implements WD_OrgPort, WD_LightningRules {
         List<Map<String, Object>> rules = new List<Map<String, Object>>();
         List<Map<String, Object>> children = new List<Map<String, Object>>();
         List<Map<String, Object>> groups = new List<Map<String, Object>>();
@@ -36,7 +46,8 @@ private class WD_DecompDeployerTest {
         List<Map<String, Object>> classes = new List<Map<String, Object>>();
         List<Map<String, Object>> attrs = new List<Map<String, Object>>();
         List<Map<String, Object>> tags = new List<Map<String, Object>>();
-        List<String> writes = new List<String>();
+        /** @description Every write and compile, in order. */
+        public List<String> writes = new List<String>();
         Map<String, Map<String, Object>> createdById = new Map<String, Map<String, Object>>();
         Set<String> compiledIds = new Set<String>();
         Boolean failCompile = false;
@@ -242,15 +253,23 @@ private class WD_DecompDeployerTest {
         }
     }
 
-    static final String S1 = fid('S0R', 1);
-    static final String S2 = fid('S0R', 2);
-    static final String S3 = fid('S0R', 3);
-    static final String T3 = fid('T0R', 3);
+    /** @description Source rule Fibe Rule. */
+    public static final String S1 = fid('S0R', 1);
+    /** @description Source rule Cond Rule. */
+    public static final String S2 = fid('S0R', 2);
+    /** @description Source rule Same Rule. */
+    public static final String S3 = fid('S0R', 3);
+    /** @description Target rule Same Rule. */
+    public static final String T3 = fid('T0R', 3);
 
     // Source: Fibe Rule (missing, two enrichment rules), Cond Rule (missing, condition), Same Rule (on both, differs),
     // Missing Product (product not on target), Twin (two target rules match), Uncoded (product without code),
     // Legacy (matches by identity, target has no Global Key).
-    static FakeOrg source() {
+    /**
+     * @description Source org with the rules listed above.
+     * @return Fake org
+     */
+    public static FakeOrg source() {
         FakeOrg org = new FakeOrg();
         org.rule(new List<String>{ S1, 'Fibe Rule', 'gk-1' }, new List<String>{ 'O_FIBE', 'T_FIBE' }).put('Priority', 1);
         Map<String, Object> grouped = org.child(new List<String>{ fid('S0C', 1), S1, 'cgk-1' }, new List<String>{ 'Attribute', 'ATT_A', 'Attribute', 'ATT_B' });
@@ -275,7 +294,11 @@ private class WD_DecompDeployerTest {
     }
 
     // Target: Same Rule (other priority, condition and calculation, one extra enrichment rule), two Twins, Legacy.
-    static FakeOrg target() {
+    /**
+     * @description Target org with the rules listed above.
+     * @return Fake org
+     */
+    public static FakeOrg target() {
         FakeOrg org = new FakeOrg();
         for (String code : new List<String>{ 'O_FIBE', 'T_FIBE', 'T_SHIP', 'O_TV', 'T_TV' }) {
             org.product(code);
@@ -301,7 +324,13 @@ private class WD_DecompDeployerTest {
         return WD_DecompPlanner.build(new WD_DecompPlanner.Scope(mode, null), src, tgt);
     }
 
-    static WD_DecompPlanner.Plan byName(WD_DecompPlanner.Result res, String name) {
+    /**
+     * @description Plan of the rule with this name.
+     * @param res Planner result
+     * @param name Rule name
+     * @return Plan, or null
+     */
+    public static WD_DecompPlanner.Plan byName(WD_DecompPlanner.Result res, String name) {
         for (WD_DecompPlanner.Plan plan : res.plans) {
             if (plan.name == name) {
                 return plan;
@@ -547,7 +576,11 @@ private class WD_DecompDeployerTest {
         }
     }
 
-    static List<WD_Org_Connection__c> connections() {
+    /**
+     * @description Inserts a source and a target connection.
+     * @return Connections, source first
+     */
+    public static List<WD_Org_Connection__c> connections() {
         List<WD_Org_Connection__c> rows = new List<WD_Org_Connection__c>{
             new WD_Org_Connection__c(
                 Name = 'DecSource',
@@ -568,7 +601,13 @@ private class WD_DecompDeployerTest {
         return rows;
     }
 
-    static List<Id> pick(Id sessionId, String change) {
+    /**
+     * @description Row Ids of a session with this change; null for every row.
+     * @param sessionId Session Id
+     * @param change Change type, or null
+     * @return Row Ids in sort order
+     */
+    public static List<Id> pick(Id sessionId, String change) {
         List<Id> out = new List<Id>();
         for (WD_Types.DiffView row : WD_WorkspaceDeployerCtrl.listDiffs(sessionId)) {
             if (row.changeType == change || change == null) {

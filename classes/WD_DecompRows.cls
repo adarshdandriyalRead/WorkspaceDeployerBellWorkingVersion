@@ -5,7 +5,7 @@
  * @date 2026-11-05
  * @group P2O Team
  * @description Item_Key__c holds the source rule Id (the target rule Id in delete mode), so deploy re-plans exactly
- * the ticked rules.
+ * the ticked rules. Parts_Json__c holds the row's parts and which ones the user ticked.
  */
 public with sharing class WD_DecompRows {
 	/**
@@ -29,14 +29,10 @@ public with sharing class WD_DecompRows {
 	 * @return Applied flag
 	 */
 	public static Boolean applyResult(WD_Diff_Item__c row, WD_DecompPlanner.Plan plan) {
-		if (plan == null) {
+		String skipped = skipReason(plan);
+		if (skipped != null) {
 			row.Deploy_Status__c = 'Skipped';
-			row.Deploy_Message__c = 'Nothing to change any more: the target already matches.';
-			return false;
-		}
-		if (plan.change == WD_Constants.CHANGE_HOLD) {
-			row.Deploy_Status__c = 'Skipped';
-			row.Deploy_Message__c = 'Now on hold: ' + String.join(plan.blockers, ' ');
+			row.Deploy_Message__c = skipped;
 			return false;
 		}
 		List<String> errors = errorsOf(plan);
@@ -49,8 +45,21 @@ public with sharing class WD_DecompRows {
 			return false;
 		}
 		row.Deploy_Status__c = plan.isNew() ? 'Created' : (plan.change == WD_Constants.CHANGE_DELETE ? 'Deleted' : 'Updated');
-		row.Deploy_Message__c = String.join(plan.actions, '\n').left(32000);
+		row.Deploy_Message__c = WD_DecompParts.message(plan.actions, plan.skippedText);
 		return true;
+	}
+
+	static String skipReason(WD_DecompPlanner.Plan plan) {
+		if (plan == null) {
+			return 'Nothing to change any more: the target already matches.';
+		}
+		if (plan.change == WD_Constants.CHANGE_HOLD) {
+			return 'Now on hold: ' + String.join(plan.blockers, ' ');
+		}
+		if (plan.allOps().isEmpty() && plan.condition == null) {
+			return 'Nothing written: every change left on this rule is one you unticked.';
+		}
+		return null;
 	}
 
 	static List<String> errorsOf(WD_DecompPlanner.Plan plan) {
@@ -92,7 +101,8 @@ public with sharing class WD_DecompRows {
 			Notes__c = String.join(notes, '\n').left(32000),
 			Selected__c = false,
 			Sort_Order__c = order,
-			Deploy_Status__c = 'Pending'
+			Deploy_Status__c = 'Pending',
+			Parts_Json__c = plan.change == WD_Constants.CHANGE_HOLD ? null : WD_DecompParts.toJson(plan.parts)
 		);
 	}
 
@@ -155,7 +165,12 @@ public with sharing class WD_DecompRows {
 		if (!Schema.sObjectType.WD_Diff_Item__c.isAccessible()) {
 			throw new WD_Types.AppException(WD_DecompDeployerCtrl.NO_ACCESS);
 		}
-		return [SELECT Id, Selected__c, Change_Type__c FROM WD_Diff_Item__c WHERE Session__c = :sessionId];
+		return [
+			SELECT Id, Selected__c, Change_Type__c, Record_Name__c, Parts_Json__c
+			FROM WD_Diff_Item__c
+			WHERE Session__c = :sessionId
+			ORDER BY Sort_Order__c
+		];
 	}
 
 	/**

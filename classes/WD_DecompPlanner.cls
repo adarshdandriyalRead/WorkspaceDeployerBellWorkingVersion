@@ -19,6 +19,8 @@ public with sharing class WD_DecompPlanner {
 		public String mode;
 		/** @description Row keys to plan; null plans every rule. */
 		public Set<String> onlyKeys;
+		/** @description Part Ids the user unticked, by row key. */
+		public Map<String, Set<String>> skipped = new Map<String, Set<String>>();
 
 		/**
 		 * @description Builds a scope.
@@ -32,6 +34,10 @@ public with sharing class WD_DecompPlanner {
 
 		Boolean wants(String key) {
 			return onlyKeys == null || onlyKeys.contains(key);
+		}
+
+		Set<String> skipFor(String key) {
+			return skipped.containsKey(key) ? skipped.get(key) : new Set<String>();
 		}
 	}
 
@@ -81,6 +87,36 @@ public with sharing class WD_DecompPlanner {
 		public String oldCondition;
 		/** @description Why compiling the condition failed. */
 		public String compileError;
+		/** @description Every part of the row, ticked or not. */
+		public List<WD_DecompParts.Part> parts = new List<WD_DecompParts.Part>();
+		/** @description Part Ids the user unticked. */
+		public Set<String> skip = new Set<String>();
+		/** @description Parts left out because the user unticked them. */
+		public List<String> skippedText = new List<String>();
+
+		/**
+		 * @description Adds a part to the row. True when its writes go in: it is locked or the user kept it ticked.
+		 * @param part Part
+		 * @return Deploy flag
+		 */
+		public Boolean take(WD_DecompParts.Part part) {
+			parts.add(part);
+			if (part.locked || !skip.contains(part.id)) {
+				return true;
+			}
+			skippedText.add(part.label + (String.isBlank(part.detail) ? '' : ' (' + part.detail + ')'));
+			return false;
+		}
+
+		/**
+		 * @description Adds a part whose writes always go in, whatever the user ticked.
+		 * @param part Part
+		 * @return True
+		 */
+		public Boolean keep(WD_DecompParts.Part part) {
+			parts.add(part);
+			return true;
+		}
 
 		/**
 		 * @description True when the plan creates the rule.
@@ -114,7 +150,7 @@ public with sharing class WD_DecompPlanner {
 		if (scope.mode == WD_Constants.CONTEXT_MODE_DELETE) {
 			for (WD_DecompGraph.Rule one : tgt.rules) {
 				if (scope.wants(one.id)) {
-					add(out, planDelete(one));
+					add(out, planDelete(one, scope.skipFor(one.id)));
 				}
 			}
 			return finish(out);
@@ -125,7 +161,7 @@ public with sharing class WD_DecompPlanner {
 				wanted.add(one);
 			}
 		}
-		Planner planner = new Planner(scope.mode, tgt, WD_DecompRefs.load(targetPort, wanted));
+		Planner planner = new Planner(scope, tgt, WD_DecompRefs.load(targetPort, wanted));
 		for (WD_DecompGraph.Rule one : wanted) {
 			Plan plan = planner.plan(one);
 			if (plan != null) {
@@ -152,37 +188,56 @@ public with sharing class WD_DecompPlanner {
 		return out;
 	}
 
-	static Plan newPlan(WD_DecompGraph.Rule one, String change) {
+	static Plan newPlan(WD_DecompGraph.Rule one, String change, Set<String> skip) {
 		Plan plan = new Plan();
 		plan.key = one.id;
 		plan.label = one.label();
 		plan.name = one.name;
 		plan.change = change;
 		plan.globalKey = one.globalKey;
+		plan.skip = skip == null ? new Set<String>() : skip;
 		return plan;
 	}
 
+	// Deleting the rule takes every enrichment rule with it; with the rule unticked only the ticked enrichment rules go.
 	@TestVisible
-	static Plan planDelete(WD_DecompGraph.Rule one) {
-		Plan plan = newPlan(one, WD_Constants.CHANGE_DELETE);
+	static Plan planDelete(WD_DecompGraph.Rule one, Set<String> skip) {
+		Plan plan = newPlan(one, WD_Constants.CHANGE_DELETE, skip);
 		plan.targetId = one.id;
+		Boolean wholeRule = plan.take(
+			WD_DecompParts.part(WD_DecompParts.RULE, WD_DecompParts.GROUP_RULE, 'Delete rule').about(one.name + ', ' + one.label())
+		);
 		for (WD_DecompGraph.Child child : one.children) {
-			WD_ContextApply.Op del = write(WD_ContextApply.ACTION_DELETE, WD_DecompGraph.CHILD_OBJECT, 'Enrichment ' + child.label());
-			del.recordId = child.id;
-			del.depth = 1;
-			plan.ops.add(del);
+			WD_DecompParts.Part part = WD_DecompParts.part(WD_DecompParts.ENRICHMENT_PREFIX + child.id, WD_DecompParts.GROUP_ENRICHMENT, 'Delete enrichment')
+				.about(child.label());
+			part.followsRule = true;
+			if (wholeRule ? plan.keep(part) : plan.take(part)) {
+				WD_ContextApply.Op del = write(WD_ContextApply.ACTION_DELETE, WD_DecompGraph.CHILD_OBJECT, 'Enrichment ' + child.label());
+				del.recordId = child.id;
+				del.depth = 1;
+				plan.ops.add(del);
+				addIf(plan.actions, !wholeRule, 'Delete enrichment ' + child.label() + ' (the rule stays)');
+			}
 		}
+		if (wholeRule) {
+			deleteRule(plan, one);
+		}
+		return plan;
+	}
+
+	static void deleteRule(Plan plan, WD_DecompGraph.Rule one) {
 		plan.ruleOp = write(WD_ContextApply.ACTION_DELETE, WD_DecompGraph.RULE_OBJECT, 'Rule ' + one.name);
 		plan.ruleOp.recordId = one.id;
 		plan.ops.add(plan.ruleOp);
 		plan.actions.add('Delete rule ' + one.name + ' (' + one.label() + ')');
-		if (!one.children.isEmpty()) {
-			plan.actions.add('Delete its ' + one.children.size() + ' enrichment rule(s)');
+		addIf(plan.actions, !one.children.isEmpty(), 'Delete its ' + one.children.size() + ' enrichment rule(s)');
+		addIf(plan.notes, one.compiled(), 'Has a compiled condition (' + one.ruleSet + ').');
+	}
+
+	static void addIf(List<String> target, Boolean condition, String text) {
+		if (condition) {
+			target.add(text);
 		}
-		if (one.compiled()) {
-			plan.notes.add('Has a compiled condition (' + one.ruleSet + ').');
-		}
-		return plan;
 	}
 
 	/**
@@ -213,29 +268,105 @@ public with sharing class WD_DecompPlanner {
 		return String.isBlank(raw) ? null : (Object) Decimal.valueOf(raw).intValue();
 	}
 
+	// One matched rule in modify mode: the rule-level differences, each one a part the user can untick.
 	class Edit {
+		final Planner owner;
 		final Plan plan;
-		final Map<String, Object> fields;
+		final Map<String, Object> fields = new Map<String, Object>();
 		final WD_DecompGraph.Rule src;
 		final WD_DecompGraph.Rule onTarget;
 
-		Edit(Plan plan, WD_DecompGraph.Rule src, WD_DecompGraph.Rule onTarget) {
-			this.plan = plan;
-			this.fields = new Map<String, Object>();
+		Edit(Planner owner, WD_DecompGraph.Rule src, WD_DecompGraph.Rule onTarget) {
+			this.owner = owner;
 			this.src = src;
 			this.onTarget = onTarget;
+			plan = newPlan(src, WD_Constants.CHANGE_UPDATE, owner.scope.skipFor(src.id));
+			plan.sourceId = src.id;
+			plan.targetId = onTarget.id;
+		}
+
+		void diff() {
+			if (!WD_RecordUtil.valuesEqual(src.name, onTarget.name) && takeField('Name', onTarget.name, src.name)) {
+				fields.put('Name', src.name);
+			}
+			if (!WD_RecordUtil.valuesEqual(src.priority, onTarget.priority) && takeField('Priority', onTarget.priority, src.priority)) {
+				fields.put('Priority', priorityValue(src.priority));
+			}
+			if (WD_RecordUtil.normKey(src.sourceRef) != WD_RecordUtil.normKey(onTarget.sourceRef) && takeField('Source', onTarget.sourceRef, src.sourceRef)) {
+				fields.putAll(owner.sourceFields(src, plan.blockers));
+			}
+			if (WD_RecordUtil.normKey(src.destRef) != WD_RecordUtil.normKey(onTarget.destRef) && takeField('Destination', onTarget.destRef, src.destRef)) {
+				fields.putAll(owner.destinationFields(src, plan.blockers));
+			}
+			globalKeyDiff();
+			conditionDiff();
+		}
+
+		Boolean takeField(String field, String have, String want) {
+			String change = blankLabel(have) + ' → ' + blankLabel(want);
+			if (!plan.take(WD_DecompParts.part(WD_DecompParts.FIELD_PREFIX + field, WD_DecompParts.GROUP_RULE, field).about(change))) {
+				return false;
+			}
+			plan.actions.add(field + ': ' + change);
+			return true;
+		}
+
+		void globalKeyDiff() {
+			String want = src.globalKey;
+			String have = onTarget.globalKey;
+			if (String.isBlank(want) || want == have) {
+				return;
+			}
+			if (String.isNotBlank(have)) {
+				plan.notes.add(
+					'Matched by name, source, destination and priority. The Global Keys differ (source ' + want +
+					', target ' + have + ') and are left as they are.'
+				);
+			} else if (plan.take(WD_DecompParts.part(WD_DecompParts.GLOBAL_KEY, WD_DecompParts.GROUP_RULE, 'Global Key').about('Stamp ' + want))) {
+				fields.put('Global_Key__c', want);
+				plan.actions.add('Stamp Global Key ' + want);
+			}
+		}
+
+		void conditionDiff() {
+			if (String.isBlank(src.condition)) {
+				addIf(
+					plan.notes,
+					String.isNotBlank(onTarget.condition),
+					'The target rule has a condition the source rule does not have. The app does not remove conditions; clear it on the target rule if it should go.'
+				);
+				return;
+			}
+			Boolean differs = !sameCondition(src.condition, onTarget.condition);
+			if (!differs && onTarget.compiled()) {
+				return;
+			}
+			String detail = differs ? 'Condition differs: write the source condition and recompile it' : 'Compile the condition the target already has';
+			if (!plan.take(WD_DecompParts.part(WD_DecompParts.CONDITION, WD_DecompParts.GROUP_EXECUTION, 'Execution rule').about(detail))) {
+				return;
+			}
+			plan.condition = portable(src.condition);
+			if (differs) {
+				plan.oldCondition = onTarget.condition;
+				fields.put('ConditionData', plan.condition);
+				plan.actions.add(
+					'Condition differs: write the source condition and recompile it with Lightning Save Rule. If that fails, the old condition is put back'
+				);
+			} else {
+				plan.actions.add('The condition is not compiled on the target: compile it with Lightning Save Rule');
+			}
 		}
 	}
 
 	class Planner {
-		final String mode;
+		final Scope scope;
 		final WD_DecompGraph.Snapshot tgt;
 		final WD_DecompRefs refs;
 		final WD_DecompChildren children;
 		final Set<String> usedTargets = new Set<String>();
 
-		Planner(String mode, WD_DecompGraph.Snapshot tgt, WD_DecompRefs refs) {
-			this.mode = mode;
+		Planner(Scope scope, WD_DecompGraph.Snapshot tgt, WD_DecompRefs refs) {
+			this.scope = scope;
 			this.tgt = tgt;
 			this.refs = refs;
 			this.children = new WD_DecompChildren(refs);
@@ -250,7 +381,7 @@ public with sharing class WD_DecompPlanner {
 					'this Global Key. Give the target rule the source Global Key, then check again.'
 				);
 			}
-			Boolean creating = mode == WD_Constants.CONTEXT_MODE_CREATE;
+			Boolean creating = scope.mode == WD_Constants.CONTEXT_MODE_CREATE;
 			if (creating != (onTarget == null)) {
 				return null;
 			}
@@ -261,115 +392,64 @@ public with sharing class WD_DecompPlanner {
 		}
 
 		Plan held(WD_DecompGraph.Rule src, String reason) {
-			Plan plan = newPlan(src, WD_Constants.CHANGE_HOLD);
+			Plan plan = newPlan(src, WD_Constants.CHANGE_HOLD, null);
 			plan.sourceId = src.id;
 			plan.blockers.add(reason);
 			return plan;
 		}
 
 		Plan planCreate(WD_DecompGraph.Rule src) {
-			Plan plan = newPlan(src, WD_Constants.CHANGE_CREATE);
+			Plan plan = newPlan(src, WD_Constants.CHANGE_CREATE, scope.skipFor(src.id));
 			plan.sourceId = src.id;
+			String created = src.label() + (String.isBlank(src.priority) ? '' : ', priority ' + src.priority);
+			plan.take(WD_DecompParts.part(WD_DecompParts.RULE, WD_DecompParts.GROUP_RULE, 'Create rule').about(created).lock());
 			Map<String, Object> fields = new Map<String, Object>{ 'Name' => src.name, 'Priority' => priorityValue(src.priority) };
 			fields.putAll(sourceFields(src, plan.blockers));
 			fields.putAll(destinationFields(src, plan.blockers));
 			if (String.isNotBlank(src.globalKey)) {
 				fields.put('Global_Key__c', src.globalKey);
 			}
-			if (String.isNotBlank(src.condition)) {
+			if (String.isNotBlank(src.condition) && plan.take(createCondition())) {
 				plan.condition = portable(src.condition);
 				fields.put('ConditionData', plan.condition);
 			}
 			plan.ruleOp = write(WD_ContextApply.ACTION_CREATE, WD_DecompGraph.RULE_OBJECT, 'Rule ' + src.name);
 			plan.ruleOp.fields = fields;
 			plan.ops.add(plan.ruleOp);
-			plan.actions.add(
-				'Create rule ' + src.name + ': ' + src.label() + (String.isBlank(src.priority) ? '' : ', priority ' + src.priority)
-			);
+			plan.actions.add('Create rule ' + src.name + ': ' + created);
 			if (plan.condition != null) {
 				plan.actions.add(
 					'Compile its condition with Lightning Save Rule. If that fails, the new rule is removed again so it never runs without its condition'
 				);
+			} else if (String.isNotBlank(src.condition)) {
+				plan.notes.add('Created with no execution rule, as you chose: it applies to every order of its source.');
 			}
 			children.addAll(plan, src);
 			return settle(plan, src);
 		}
 
+		WD_DecompParts.Part createCondition() {
+			WD_DecompParts.Part part = WD_DecompParts.part(WD_DecompParts.CONDITION, WD_DecompParts.GROUP_EXECUTION, 'Execution rule')
+				.about('Write the source condition and compile it with Lightning Save Rule');
+			part.warning = 'This rule will be created with no condition, so it applies to every order of its source product.';
+			return part;
+		}
+
 		Plan planModify(WD_DecompGraph.Rule src, WD_DecompGraph.Rule onTarget) {
-			Plan plan = newPlan(src, WD_Constants.CHANGE_UPDATE);
-			plan.sourceId = src.id;
-			plan.targetId = onTarget.id;
-			Edit edit = new Edit(plan, src, onTarget);
-			Map<String, Object> fields = edit.fields;
-			if (!WD_RecordUtil.valuesEqual(src.name, onTarget.name)) {
-				fields.put('Name', src.name);
-				plan.actions.add('Name: ' + onTarget.name + ' → ' + src.name);
-			}
-			if (!WD_RecordUtil.valuesEqual(src.priority, onTarget.priority)) {
-				fields.put('Priority', priorityValue(src.priority));
-				plan.actions.add('Priority: ' + blankLabel(onTarget.priority) + ' → ' + blankLabel(src.priority));
-			}
-			if (WD_RecordUtil.normKey(src.sourceRef) != WD_RecordUtil.normKey(onTarget.sourceRef)) {
-				fields.putAll(sourceFields(src, plan.blockers));
-				plan.actions.add('Source: ' + blankLabel(onTarget.sourceRef) + ' → ' + blankLabel(src.sourceRef));
-			}
-			if (WD_RecordUtil.normKey(src.destRef) != WD_RecordUtil.normKey(onTarget.destRef)) {
-				fields.putAll(destinationFields(src, plan.blockers));
-				plan.actions.add('Destination: ' + blankLabel(onTarget.destRef) + ' → ' + blankLabel(src.destRef));
-			}
-			globalKeyDiff(edit);
-			conditionDiff(edit);
-			if (!fields.isEmpty()) {
+			Edit edit = new Edit(this, src, onTarget);
+			Plan plan = edit.plan;
+			edit.diff();
+			if (!edit.fields.isEmpty()) {
 				plan.ruleOp = write(WD_ContextApply.ACTION_UPDATE, WD_DecompGraph.RULE_OBJECT, 'Rule ' + src.name);
 				plan.ruleOp.recordId = onTarget.id;
-				plan.ruleOp.fields = fields;
+				plan.ruleOp.fields = edit.fields;
 				plan.ops.add(plan.ruleOp);
 			}
 			children.align(plan, src, onTarget);
-			if (plan.actions.isEmpty() && plan.blockers.isEmpty()) {
+			if (plan.actions.isEmpty() && plan.blockers.isEmpty() && plan.skippedText.isEmpty()) {
 				return null;
 			}
 			return settle(plan, src);
-		}
-
-		void globalKeyDiff(Edit edit) {
-			String want = edit.src.globalKey;
-			String have = edit.onTarget.globalKey;
-			if (String.isBlank(want) || want == have) {
-				return;
-			}
-			if (String.isBlank(have)) {
-				edit.fields.put('Global_Key__c', want);
-				edit.plan.actions.add('Stamp Global Key ' + want);
-				return;
-			}
-			edit.plan.notes.add(
-				'Matched by name, source, destination and priority. The Global Keys differ (source ' + want +
-				', target ' + have + ') and are left as they are.'
-			);
-		}
-
-		void conditionDiff(Edit edit) {
-			Plan plan = edit.plan;
-			if (String.isBlank(edit.src.condition)) {
-				if (String.isNotBlank(edit.onTarget.condition)) {
-					plan.notes.add(
-						'The target rule has a condition the source rule does not have. The app does not remove conditions; clear it on the target rule if it should go.'
-					);
-				}
-				return;
-			}
-			if (!sameCondition(edit.src.condition, edit.onTarget.condition)) {
-				plan.condition = portable(edit.src.condition);
-				plan.oldCondition = edit.onTarget.condition;
-				edit.fields.put('ConditionData', plan.condition);
-				plan.actions.add(
-					'Condition differs: write the source condition and recompile it with Lightning Save Rule. If that fails, the old condition is put back'
-				);
-			} else if (!edit.onTarget.compiled()) {
-				plan.condition = portable(edit.src.condition);
-				plan.actions.add('The condition is not compiled on the target: compile it with Lightning Save Rule');
-			}
 		}
 
 		Map<String, Object> sourceFields(WD_DecompGraph.Rule src, List<String> blockers) {

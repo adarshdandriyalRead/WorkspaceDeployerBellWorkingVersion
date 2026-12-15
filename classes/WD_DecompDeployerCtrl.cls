@@ -46,31 +46,62 @@ public with sharing class WD_DecompDeployerCtrl {
 	}
 
 	/**
-	 * @description Saves which rows are ticked. HOLD rows are never ticked.
+	 * @description Saves which rows are ticked. HOLD rows are never ticked. Every part of a ticked row is deployed.
 	 * @param sessionId Session Id
 	 * @param itemIds Ticked WD_Diff_Item__c Ids; every other row is cleared
 	 * @return Session view
 	 */
 	@AuraEnabled
 	public static WD_Types.SessionView saveSelection(Id sessionId, List<Id> itemIds) {
+		return saveChoices(sessionId, itemIds, null);
+	}
+
+	/**
+	 * @description Saves which rows are ticked and, per ticked row, which of its parts the user unticked.
+	 * @param sessionId Session Id
+	 * @param itemIds Ticked WD_Diff_Item__c Ids; every other row is cleared
+	 * @param skippedJson Unticked part Ids by row Id, as {"rowId": ["partId", ..]}; blank deploys every part
+	 * @return Session view
+	 */
+	@AuraEnabled
+	public static WD_Types.SessionView saveChoices(Id sessionId, List<Id> itemIds, String skippedJson) {
 		try {
 			decompSession(sessionId);
 			Set<Id> wanted = itemIds == null ? new Set<Id>() : new Set<Id>(itemIds);
+			Map<Id, Set<String>> offByRow = WD_DecompParts.offByRow(skippedJson);
 			List<WD_Diff_Item__c> changed = new List<WD_Diff_Item__c>();
 			Integer count = 0;
 			for (WD_Diff_Item__c row : WD_DecompRows.itemsOf(sessionId)) {
 				Boolean flag = wanted.contains(row.Id) && row.Change_Type__c != WD_Constants.CHANGE_HOLD;
-				if (flag) {
-					count++;
-				}
-				if (row.Selected__c != flag) {
-					row.Selected__c = flag;
+				count += flag ? 1 : 0;
+				if (WD_DecompParts.chooseRow(row, flag, offByRow.get(row.Id))) {
 					changed.add(row);
 				}
 			}
 			WD_DecompRows.updateItems(changed);
 			WD_DecompRows.updateSession(new WD_Deploy_Session__c(Id = sessionId, Selected_Count__c = count));
 			return WD_WorkspaceDeployerCtrl.getSession(sessionId);
+		} catch (Exception ex) {
+			throw WD_WorkspaceDeployerCtrl.aura(ex);
+		}
+	}
+
+	/**
+	 * @description The parts of every row that has them, for the parts panel.
+	 * @param sessionId Session Id
+	 * @return Parts_Json__c by row Id
+	 */
+	@AuraEnabled
+	public static Map<Id, String> listParts(Id sessionId) {
+		try {
+			decompSession(sessionId);
+			Map<Id, String> out = new Map<Id, String>();
+			for (WD_Diff_Item__c row : WD_DecompRows.itemsOf(sessionId)) {
+				if (String.isNotBlank(row.Parts_Json__c)) {
+					out.put(row.Id, row.Parts_Json__c);
+				}
+			}
+			return out;
 		} catch (Exception ex) {
 			throw WD_WorkspaceDeployerCtrl.aura(ex);
 		}
