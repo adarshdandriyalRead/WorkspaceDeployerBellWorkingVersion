@@ -62,6 +62,16 @@
         <unique>false</unique>
     </fields>
     <fields>
+        <fullName>Delete_Extra_Step_Rules__c</fullName>
+        <defaultValue>false</defaultValue>
+        <description>When checked, deploying a step Execution / Resume On rule or a decomposition rule deletes the target rules beyond the source&apos;s count, as scenario rules always do. Unchecked, the deploy stops before any change and names the rule to delete in the editor.</description>
+        <externalId>false</externalId>
+        <fieldManageability>DeveloperControlled</fieldManageability>
+        <inlineHelpText>Unchecked: step and decomposition deploys never delete a rule. Scenario rules are not affected.</inlineHelpText>
+        <label>Delete Extra Step Rules</label>
+        <type>Checkbox</type>
+    </fields>
+    <fields>
         <fullName>Edit_Action__c</fullName>
         <description>Action that re-saves an existing rule.</description>
         <externalId>false</externalId>

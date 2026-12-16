@@ -83,9 +83,12 @@ public with sharing class WD_WorkspaceApply {
 	public static final String STATUS_PENDING = 'Pending';
 	/** @description Deploy_Message__c suffix of a row left for finishRules. */
 	public static final String PENDING_NOTE = 'Lightning rule pending';
-	/** @description Callouts kept free per row: session hand-off, getRuleset and a createRules or editRule per rule. */
+	/**
+	 * @description Callouts kept free per row: session hand-off, getRuleset, a createRules or editRule per rule, and a
+	 * deleteRule per extra target rule plus the read-back after deleting.
+	 */
 	@TestVisible
-	static Integer ruleCalloutReserve = 12;
+	static Integer ruleCalloutReserve = 15;
 
 	/**
 	 * @description True for a row an earlier batch saved and left for finishRules.
@@ -571,6 +574,7 @@ public with sharing class WD_WorkspaceApply {
 			skipped++;
 			return;
 		}
+		WD_RuleRestore.Snapshot before = WD_RuleRestore.before(targetPort, item, payload.keySet());
 		targetPort.updateRecord(item.Object_Api_Name__c, item.Target_Id__c, payload);
 		String bre = compileRule(item, srcRow);
 		if (bre == WD_BindCache.LIGHTNING_PENDING) {
@@ -578,6 +582,7 @@ public with sharing class WD_WorkspaceApply {
 			return;
 		}
 		if (compileFailed(bre)) {
+			bre += WD_RuleRestore.afterFailure(targetPort, before);
 			mark(item, 'Error', String.join(new List<String>(payload.keySet()), ', ') + '; Lightning rule ' + bre);
 			errored++;
 			return;

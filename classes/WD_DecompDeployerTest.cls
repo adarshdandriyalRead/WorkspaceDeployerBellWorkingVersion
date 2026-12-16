@@ -8,7 +8,8 @@
  */
 @IsTest
 public class WD_DecompDeployerTest {
-    static final String COND_SRC = '{"apiName":"DFO_src_RS","Rules":[{"apiName":"DFO_src_RS","SequenceNumber":"1","Filter":"All"}]}';
+    /** @description Source ConditionData. */
+    public static final String COND_SRC = '{"apiName":"DFO_src_RS","Rules":[{"apiName":"DFO_src_RS","SequenceNumber":"1","Filter":"All"}]}';
     static final String COND_OLD = '{"Rules":[{"SequenceNumber":"1","Filter":"Any"}]}';
 
     /**
@@ -39,8 +40,10 @@ public class WD_DecompDeployerTest {
      * @description In-memory org that answers the deployer's queries, records writes and compiles conditions.
      */
     public class FakeOrg implements WD_OrgPort, WD_LightningRules {
-        List<Map<String, Object>> rules = new List<Map<String, Object>>();
-        List<Map<String, Object>> children = new List<Map<String, Object>>();
+        /** @description Decomposition rule rows. */
+        public List<Map<String, Object>> rules = new List<Map<String, Object>>();
+        /** @description Enrichment rule rows. */
+        public List<Map<String, Object>> children = new List<Map<String, Object>>();
         List<Map<String, Object>> groups = new List<Map<String, Object>>();
         List<Map<String, Object>> products = new List<Map<String, Object>>();
         List<Map<String, Object>> classes = new List<Map<String, Object>>();
@@ -54,6 +57,10 @@ public class WD_DecompDeployerTest {
         Boolean noCompiled = false;
         Boolean failDelete = false;
         Boolean failUpdate = false;
+        /** @description Compiled rule keys by record Id, as the condition editor returns them. */
+        public Map<String, List<String>> ruleKeys;
+        /** @description Makes the compiled rule read fail. */
+        public Boolean failRuleRead = false;
         Integer counter = 0;
 
         FakeOrg product(String code) {
@@ -225,13 +232,16 @@ public class WD_DecompDeployerTest {
         }
 
         /**
-         * @description Unused.
+         * @description Compiled condition keys the test set, else null.
          * @param recordIds Record Ids
          * @param resumeOn Resume flag
-         * @return Null
+         * @return ruleKeys
          */
         public Map<String, List<String>> lightningRuleKeys(List<String> recordIds, Boolean resumeOn) {
-            return null;
+            if (failRuleRead) {
+                throw new WD_Types.AppException('Lightning getRuleset HTTP 500');
+            }
+            return ruleKeys;
         }
 
         /**

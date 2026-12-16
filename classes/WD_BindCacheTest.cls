@@ -34,20 +34,24 @@ private class WD_BindCacheTest {
             );
     }
 
-    static WD_HttpRouteMock target(Integer ingestStatus) {
+    static final String SAVED = '[{"id":"T3","success":true,"errors":[]},{"id":"T4","success":true,"errors":[]}]';
+
+    static WD_HttpRouteMock target(Integer saveStatus) {
+        return target(saveStatus, saveStatus < 300 ? SAVED : '[{"message":"update down"}]');
+    }
+
+    static WD_HttpRouteMock target(Integer saveStatus, String saveBody) {
         WD_HttpRouteMock mock = new WD_HttpRouteMock()
+            .route('PATCH', '/composite/sobjects', saveStatus, saveBody)
             .route(
                 'GET',
-                'SELECT Id, ScenarioRuleId FROM ProductFulfillmentScenario WHERE Id IN',
+                'FROM ProductFulfillmentScenario WHERE Id IN',
                 200,
                 '{"done":true,"records":[{"Id":"T3","ScenarioRuleId":"0lR000000000003"},{"Id":"T4","ScenarioRuleId":null}]}'
             )
             .route('GET', 'FROM Ruleset WHERE Id IN', 200, '{"done":true,"records":[{"Id":"0lR000000000003","Name":"DFO_r3_RS"}]}')
             .route('GET', '/describe', 200, DESCRIBE)
-            .route('POST', '/jobs/ingest', ingestStatus, ingestStatus < 300 ? '{"id":"750J"}' : '[{"message":"ingest down"}]')
-            .route('PUT', '/batches', 201, '')
-            .route('PATCH', '/jobs/ingest/750J', 204, '')
-            .route('GET', '/jobs/ingest/750J', 200, '{"state":"JobComplete","numberRecordsFailed":0}');
+            .route('PATCH', '/sobjects/ProductFulfillmentScenario/', 204, '');
         Test.setMock(HttpCalloutMock.class, mock);
         return mock;
     }
@@ -70,7 +74,9 @@ private class WD_BindCacheTest {
         System.assertEquals('Error', rows[2].Deploy_Status__c);
         System.assertEquals(true, rows[2].Deploy_Message__c.contains('editRule'), rows[2].Deploy_Message__c);
         System.assertEquals(true, rows[3].Deploy_Message__c.contains('createRules'), rows[3].Deploy_Message__c);
-        System.assertEquals(1, mock.count('PUT'));
+        System.assert(rows[2].Deploy_Message__c.contains('The old conditions were put back'), rows[2].Deploy_Message__c);
+        System.assertEquals(1, mock.count('/composite/sobjects'));
+        System.assertEquals(0, mock.count('/jobs/ingest'));
     }
 
     @IsTest
@@ -86,16 +92,42 @@ private class WD_BindCacheTest {
     }
 
     @IsTest
-    static void bindRemoteFailsOpenWhenIngestFails() {
+    static void bindRemoteFailsOpenWhenUpdateFails() {
         target(400);
         List<WD_Diff_Item__c> rows = items();
         Test.startTest();
         String error = WD_BindCache.bindRemote(source(), new WD_RemoteOrgPort('WD_Target', 'tok', '67.0'), rows);
         Test.stopTest();
-        System.assertEquals('ingest create ProductFulfillmentScenario: ingest down', error);
+        System.assertEquals('update ProductFulfillmentScenario: update down', error);
         System.assertEquals('Error', rows[2].Deploy_Status__c);
         System.assertEquals('Lightning rule compile-error: ' + error, rows[3].Deploy_Message__c);
         System.assertEquals('Skipped', rows[0].Deploy_Status__c);
+    }
+
+    @IsTest
+    static void bindRemoteStopsOnlyTheRefusedRow() {
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            target(200, '[{"id":"T3","success":false,"errors":[{"message":"locked"}]},{"id":"T4","success":true,"errors":[]}]');
+            List<WD_Diff_Item__c> rows = items();
+            Test.startTest();
+            String error = WD_BindCache.bindRemote(source(), new WD_RemoteOrgPort('WD_Target', 'tok', '67.0'), rows);
+            Test.stopTest();
+            System.assertEquals(null, error);
+            System.assertEquals('Lightning rule compile-error: update ProductFulfillmentScenario: locked', rows[2].Deploy_Message__c);
+            System.assert(rows[3].Deploy_Message__c.contains('createRules'), rows[3].Deploy_Message__c);
+        }
+    }
+
+    @IsTest
+    static void bindRemoteFailsRowsWithoutAResult() {
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            target(200, '[]');
+            List<WD_Diff_Item__c> rows = items();
+            Test.startTest();
+            WD_BindCache.bindRemote(source(), new WD_RemoteOrgPort('WD_Target', 'tok', '67.0'), rows);
+            Test.stopTest();
+            System.assertEquals('Lightning rule compile-error: update ProductFulfillmentScenario: no result returned', rows[3].Deploy_Message__c);
+        }
     }
 
     @IsTest

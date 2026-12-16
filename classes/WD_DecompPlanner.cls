@@ -161,6 +161,7 @@ public with sharing class WD_DecompPlanner {
 				wanted.add(one);
 			}
 		}
+		WD_DecompGraph.markStaleRules(targetPort, tgt.rules);
 		Planner planner = new Planner(scope, tgt, WD_DecompRefs.load(targetPort, wanted));
 		for (WD_DecompGraph.Rule one : wanted) {
 			Plan plan = planner.plan(one);
@@ -338,10 +339,12 @@ public with sharing class WD_DecompPlanner {
 				return;
 			}
 			Boolean differs = !sameCondition(src.condition, onTarget.condition);
-			if (!differs && onTarget.compiled()) {
+			if (!differs && onTarget.compiled() && !onTarget.staleRule) {
 				return;
 			}
-			String detail = differs ? 'Condition differs: write the source condition and recompile it' : 'Compile the condition the target already has';
+			String detail = differs
+				? 'Condition differs: write the source condition and recompile it'
+				: (onTarget.staleRule ? 'Compiled condition differs from the condition: recompile it' : 'Compile the condition the target already has');
 			if (!plan.take(WD_DecompParts.part(WD_DecompParts.CONDITION, WD_DecompParts.GROUP_EXECUTION, 'Execution rule').about(detail))) {
 				return;
 			}
@@ -353,8 +356,14 @@ public with sharing class WD_DecompPlanner {
 					'Condition differs: write the source condition and recompile it with Lightning Save Rule. If that fails, the old condition is put back'
 				);
 			} else {
-				plan.actions.add('The condition is not compiled on the target: compile it with Lightning Save Rule');
+				plan.actions.add(compileDetail() + ' with Lightning Save Rule');
 			}
+		}
+
+		String compileDetail() {
+			return onTarget.staleRule
+				? 'The compiled condition on the target does not match its condition: recompile it'
+				: 'The condition is not compiled on the target: compile it';
 		}
 	}
 

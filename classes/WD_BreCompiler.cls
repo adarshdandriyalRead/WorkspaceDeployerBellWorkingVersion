@@ -197,6 +197,10 @@ public without sharing class WD_BreCompiler {
 		if (graph == null || String.isBlank(graph.snapshotId)) {
 			return 'missing-graph';
 		}
+		String multiRule = multiRuleGuard(graph, conditionJson);
+		if (multiRule != null) {
+			return multiRule;
+		}
 		if (wantKeys == compiledSignature(graph.versionDetail)) {
 			logicByRuleset.put(logicKey, rulesetId);
 			return 'already-matches';
@@ -358,10 +362,11 @@ public without sharing class WD_BreCompiler {
 		}
 		for (String recId : compiled.keySet()) {
 			Map<String, Object> row = byId.get(recId);
-			if (
-				row != null &&
-				compiled.get(recId) != WD_LightningRuleMinter.conditionKeys(WD_RecordUtil.strVal(row, slot.dataField))
-			) {
+			if (row == null) {
+				continue;
+			}
+			row.put(WD_RuleText.RULES_PREFIX + slot.dataField, WD_RuleText.ruleCount(compiled.get(recId)));
+			if (compiled.get(recId) != WD_LightningRuleMinter.conditionKeys(WD_RecordUtil.strVal(row, slot.dataField))) {
 				row.put(slot.flag, true);
 			}
 		}
@@ -397,6 +402,15 @@ public without sharing class WD_BreCompiler {
 			}
 		}
 		return false;
+	}
+	// The direct rule edit rewrites the first RuleVersion only and folds every source rule into it.
+	static String multiRuleGuard(Graph graph, String conditionJson) {
+		Integer sourceRules = WD_LightningRuleMinter.rulesOf(conditionJson).size();
+		if (graph.ruleCount <= 1 && sourceRules <= 1) {
+			return null;
+		}
+		return 'compile-error: this org saves scenario rules by direct edit, which handles one rule; source has ' + sourceRules +
+			', target has ' + graph.ruleCount + '. Save the rules in the scenario rule editor instead';
 	}
 	static void stampApiPort(WD_OrgPort port, String scenarioId, String conditionJson, String rulesetId) {
 		String api = WD_BindCache.apiName(port, rulesetId);
@@ -869,6 +883,9 @@ public without sharing class WD_BreCompiler {
 		}
 		Graph graph = new Graph();
 		graph.rulesetId = rulesetId;
+		graph.ruleCount = store.query(
+			'SELECT Id FROM RuleVersion WHERE RulesetVersionId = \'' + idVal(vers[0], 'Id') + '\' LIMIT 2'
+		).size();
 		graph.ruleVersionId = idVal(rvs[0], 'Id');
 		graph.versionDetail = (String) rvs[0].get('VersionDetail');
 		graph.contextDefinition = contextDefinitionOf(rvs[0]);
@@ -1380,5 +1397,6 @@ public without sharing class WD_BreCompiler {
 	class Graph {
 		Id rulesetId, ruleVersionId, snapshotId;
 		String versionDetail, rulesetApi, ruleApi, contextDefinition;
+		Integer ruleCount = 1;
 	}
 }

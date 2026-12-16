@@ -84,6 +84,7 @@ public with sharing class WD_LightningRuleMinter {
 		Integer have = String.isBlank(rulesetId) ? 0 : toInt(existing.get('RuleCount'));
 		// Lightning keeps every rule of a scenario in one Ruleset; each extra createRules call appends Rule_N.
 		for (Integer i = have; i < rules.size(); i++) {
+			Boolean first = WD_RuleSync.begin(recordId);
 			Map<String, Object> result = invoke(
 				session,
 				'createRules',
@@ -94,6 +95,7 @@ public with sharing class WD_LightningRuleMinter {
 				}
 			);
 			if (result.containsKey('Exception')) {
+				WD_RuleSync.refused(recordId, first);
 				throw new WD_Types.AppException(
 					'Lightning createRules rule ' + (i + 1) + ' of ' + rules.size() + ': ' + String.valueOf(result.get('Exception'))
 				);
@@ -115,25 +117,30 @@ public with sharing class WD_LightningRuleMinter {
 	/**
 	 * @description Makes an existing scenario Ruleset match ConditionData. A ConditionData write alone never
 	 * recompiles a Ruleset that already exists, so each differing rule is re-saved through editRule (what the
-	 * Execution Rules tab does) and missing rules are appended through createRules.
+	 * Execution Rules tab does), missing rules are appended through createRules, and rules the source does not
+	 * have are deleted (see WD_RuleSync).
 	 * @param instanceUrl Target My Domain URL
 	 * @param accessToken Target access token
 	 * @param scenarioId Target ProductFulfillmentScenario Id
 	 * @param conditionJson ConditionData the rules must match
-	 * @return already-matches, created-rule Id, or rebuilt-rule with the edited / added counts
+	 * @return already-matches, created-rule Id, or rebuilt-rule with the edited / added / deleted counts
 	 */
 	public static String syncScenarioRules(String instanceUrl, String accessToken, String scenarioId, String conditionJson) {
-		return syncRules(instanceUrl, accessToken, scenarioId, conditionJson, false);
+		WD_RuleSync.Target target = target(instanceUrl, accessToken, scenarioId, false);
+		target.allowDelete = true;
+		return new WD_RuleSync(target).run(conditionJson);
 	}
 
 	/**
-	 * @description Makes the existing Ruleset of a scenario or step match its ConditionData, as syncScenarioRules does.
+	 * @description Makes the existing Ruleset of a step or decomposition rule match its condition JSON, as
+	 * syncScenarioRules does. Extra rules are deleted only when the Default WD_Rule_Api__mdt record turns on
+	 * Delete Extra Step Rules; otherwise the sync stops before any write.
 	 * @param instanceUrl Target My Domain URL
 	 * @param accessToken Target access token
-	 * @param recordId Target ProductFulfillmentScenario or FulfillmentStepDefinition Id
+	 * @param recordId Target FulfillmentStepDefinition or ProductFulfillmentDecompRule Id
 	 * @param conditionJson ConditionData, ExecuteOnConditionData or ResumeOnConditionData
 	 * @param resumeOn True for the step Resume On rules
-	 * @return already-matches, created-rule Id, or rebuilt-rule with the edited / added counts
+	 * @return already-matches, created-rule Id, or rebuilt-rule with the edited / added / deleted counts
 	 */
 	public static String syncRules(
 		String instanceUrl,
@@ -142,66 +149,37 @@ public with sharing class WD_LightningRuleMinter {
 		String conditionJson,
 		Boolean resumeOn
 	) {
-		List<Map<String, Object>> want = rulesOf(conditionJson);
-		if (want.isEmpty()) {
-			throw new WD_Types.AppException('Lightning editRule: ConditionData has no Rules');
-		}
-		Session session = sessionFor(instanceUrl, accessToken);
-		Map<String, Object> existing = invoke(
-			session,
-			'getRuleset',
-			new Map<String, Object>{ 'recordId' => recordId, 'isResumeOnRule' => resumeOn }
-		);
-		if (existing.get('RulesetExists') != 'true') {
-			return 'created-rule ' + createRules(instanceUrl, accessToken, recordId, conditionJson, resumeOn);
-		}
-		List<Map<String, Object>> have = compiledRules(existing);
-		if (have.size() > want.size()) {
-			throw new WD_Types.AppException(
-				'Lightning rules: target has ' + have.size() + ' rules, source has ' + want.size() +
-				'. Delete the extra rule on the target ' + (resumeOn ? 'Resume On' : 'Execution') +
-				' Rules tab, then deploy again'
-			);
-		}
-		Integer edited = 0;
-		Integer added = 0;
-		for (Integer i = 0; i < want.size(); i++) {
-			String ruleJson = JSON.serialize(want[i]);
-			if (i < have.size()) {
-				if (desiredRuleKeys(want[i], i + 1) == compiledRuleKeys(have[i], i + 1)) {
-					continue;
-				}
-				assertNoException(
-					invoke(
-						session,
-						'editRule',
-						new Map<String, Object>{
-							'ruleApiName' => have[i].get('ruleAPIName'),
-							'recordId' => recordId,
-							'updatedRuleJsonString' => ruleJson,
-							'isResumeOnRule' => resumeOn
-						}
-					),
-					'editRule',
-					i,
-					want.size()
-				);
-				edited++;
-			} else {
-				assertNoException(
-					invoke(
-						session,
-						'createRules',
-						new Map<String, Object>{ 'ruleJsonString' => ruleJson, 'recordId' => recordId, 'isResumeOnRule' => resumeOn }
-					),
-					'createRules',
-					i,
-					want.size()
-				);
-				added++;
-			}
-		}
-		return edited + added == 0 ? 'already-matches' : 'rebuilt-rule ' + edited + ' edited, ' + added + ' added';
+		WD_RuleSync.Target target = target(instanceUrl, accessToken, recordId, resumeOn);
+		target.allowDelete = stepDeletesOn();
+		return new WD_RuleSync(target).run(conditionJson);
+	}
+
+	static WD_RuleSync.Target target(String instanceUrl, String accessToken, String recordId, Boolean resumeOn) {
+		WD_RuleSync.Target target = new WD_RuleSync.Target();
+		target.instanceUrl = instanceUrl;
+		target.accessToken = accessToken;
+		target.recordId = recordId;
+		target.resumeOn = resumeOn == true;
+		return target;
+	}
+
+	/**
+	 * @description True when the Default WD_Rule_Api__mdt record lets step and decomposition syncs delete extra rules.
+	 * @return Whether extra step rules may be deleted
+	 */
+	public static Boolean stepDeletesOn() {
+		return setting(WD_Rule_Api__mdt.Delete_Extra_Step_Rules__c, 'false') == 'true';
+	}
+
+	/**
+	 * @description Runs one condition editor action on the record's org.
+	 * @param target Record and org
+	 * @param action getRuleset, editRule, createRules or deleteRule
+	 * @param params Action parameters
+	 * @return Action return value
+	 */
+	public static Map<String, Object> call(WD_RuleSync.Target target, String action, Map<String, Object> params) {
+		return invoke(sessionFor(target.instanceUrl, target.accessToken), action, params);
 	}
 
 	/**
@@ -287,7 +265,13 @@ public with sharing class WD_LightningRuleMinter {
 		return cached.clone();
 	}
 
-	static List<String> desiredRuleKeys(Map<String, Object> rule, Integer position) {
+	/**
+	 * @description Comparable keys of one ConditionData rule.
+	 * @param rule One entry of ConditionData Rules
+	 * @param position Rule position, from 1
+	 * @return One key per condition plus the logic key
+	 */
+	public static List<String> desiredRuleKeys(Map<String, Object> rule, Integer position) {
 		List<String> keys = new List<String>();
 		Object criteria = rule.get('Criteria');
 		if (!(criteria instanceof List<Object>)) {
@@ -318,8 +302,12 @@ public with sharing class WD_LightningRuleMinter {
 		return position + '|logic|' + WD_BreCompiler.normLogic(logic, conditionCount);
 	}
 
-	@TestVisible
-	static List<Map<String, Object>> compiledRules(Map<String, Object> getRulesetValue) {
+	/**
+	 * @description Compiled rules of a getRuleset answer, in rule order.
+	 * @param getRulesetValue getRuleset return value
+	 * @return Rules with ruleAPIName, expression and conditions
+	 */
+	public static List<Map<String, Object>> compiledRules(Map<String, Object> getRulesetValue) {
 		Object raw = getRulesetValue.get('AllRulesData');
 		if (!(raw instanceof String) || String.isBlank((String) raw)) {
 			return new List<Map<String, Object>>();
@@ -343,7 +331,13 @@ public with sharing class WD_LightningRuleMinter {
 		return keys;
 	}
 
-	static List<String> compiledRuleKeys(Map<String, Object> rule, Integer position) {
+	/**
+	 * @description Comparable keys of one compiled rule, in the shape desiredRuleKeys returns.
+	 * @param rule One rule of compiledRules
+	 * @param position Rule position, from 1
+	 * @return One key per condition plus the logic key
+	 */
+	public static List<String> compiledRuleKeys(Map<String, Object> rule, Integer position) {
 		List<String> keys = new List<String>();
 		for (Map<String, Object> c : sortedBy(rule.get('conditions'), 'sequence')) {
 			keys.add(conditionKey(position, c.get('resource'), c.get('operator'), c.get('value')));
@@ -390,21 +384,17 @@ public with sharing class WD_LightningRuleMinter {
 		return out;
 	}
 
-	static void assertNoException(Map<String, Object> result, String action, Integer index, Integer total) {
-		if (result.containsKey('Exception')) {
-			throw new WD_Types.AppException(
-				'Lightning ' + action + ' rule ' + (index + 1) + ' of ' + total + ': ' + String.valueOf(result.get('Exception'))
-			);
-		}
-	}
-
 	static Integer toInt(Object raw) {
 		String text = raw == null ? '' : String.valueOf(raw);
 		return text.isNumeric() ? Integer.valueOf(text) : 0;
 	}
 
-	@TestVisible
-	static List<Map<String, Object>> rulesOf(String conditionJson) {
+	/**
+	 * @description ConditionData Rules in SequenceNumber order, source apiNames stripped.
+	 * @param conditionJson ConditionData
+	 * @return Rules; empty when the JSON has none
+	 */
+	public static List<Map<String, Object>> rulesOf(String conditionJson) {
 		List<Map<String, Object>> out = new List<Map<String, Object>>();
 		if (String.isBlank(conditionJson)) {
 			return out;

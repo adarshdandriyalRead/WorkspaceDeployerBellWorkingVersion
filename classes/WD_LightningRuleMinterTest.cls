@@ -8,16 +8,8 @@
 @IsTest
 private class WD_LightningRuleMinterTest {
     static final String MY = 'https://acme--atlantic.sandbox.my.salesforce.com';
-    static final String LX = 'https://acme--atlantic.sandbox.lightning.force.com';
-    static final String RULE =
-        '{"apiName":"DFO_1axSRC_RS_Rule_#","SequenceNumber":"#","Filter":"All",' +
-        '"Criteria":[{"criteriaName":"Criteria_1","Conditions":[{"variableName":"STITags_X","operator":"Equals",' +
-        '"valueDataType":"boolean","value":"true","valueType":"Literal","sequenceNumber":"1"}],"ConditionLogic":"1",' +
-        '"SequenceNumber":"1"}],"Variables":[{"collection":true,"name":"STITags_X","dataType":"boolean","type":"Tag",' +
-        '"fieldType":"INPUT,OUTPUT","contextTag":"X","category":"STITags"}]}';
-    static final String ONE_RULE = '{"apiName":"DFO_1axSRC_RS","Rules":[' + RULE.replace('#', '1') + ']}';
-    static final String TWO_RULES =
-        '{"apiName":"DFO_1axSRC_RS","Rules":[' + RULE.replace('#', '2') + ',' + RULE.replace('#', '1') + ']}';
+    static final String ONE_RULE = WD_LightningMock.ONE_RULE;
+    static final String TWO_RULES = WD_LightningMock.TWO_RULES;
 
     /** @description Admin used by runAs. */
     @TestSetup
@@ -37,141 +29,11 @@ private class WD_LightningRuleMinterTest {
 
     static final String SCENARIO = '1axAu0000000001AAA';
 
-    /** @description getRuleset AllRulesData for one compiled rule STITags.X equals value. */
-    static String compiledRule(String value) {
-        return JSON.serialize(
-            new Map<String, Object>{
-                '9QaAu0000000001AAA' => new Map<String, Object>{
-                    'ruleSequenceNumber' => 1,
-                    'ruleAPIName' => 'DFO_TGT_RS_Rule_1',
-                    'conditions' => new List<Object>{
-                        new Map<String, Object>{ 'sequence' => '1', 'resource' => 'STITags.X', 'operator' => 'equals', 'value' => value }
-                    }
-                }
-            }
-        );
-    }
-
-    /** @description Routes the Lightning session hand-off, getRuleset, createRules, editRule and target REST. */
-    class LightningMock implements HttpCalloutMock {
-        Integer existingRules = 0;
-        String rulesetId = '9QwAu0000000001AAA';
-        String createReturn;
-        String allRules;
-        Boolean failReads = false;
-        Integer auraPosts = 0;
-        String ingestCsv;
-        WD_TestMock rest = new WD_TestMock();
-        List<String> createdRules = new List<String>();
-        List<String> editedRules = new List<String>();
-        String lastAuraRequest;
-        String lastAuraCookie;
-        List<String> recsessionShadows = new List<String>{ 'CookieConsentPolicy', 'LSKey-c$CookieConsentPolicy', 'BrowserId' };
-        List<String> oneAppShadows = new List<String>();
-
-        String firstUnsent(HttpRequest req, List<String> shadows) {
-            String sent = '; ' + (req.getHeader('Cookie') == null ? '' : req.getHeader('Cookie'));
-            for (String name : shadows) {
-                if (!sent.contains('; ' + name + '=')) {
-                    return name;
-                }
-            }
-            return null;
-        }
-
-        public HttpResponse respond(HttpRequest req) {
-            HttpResponse res = new HttpResponse();
-            String url = req.getEndpoint();
-            if (url.startsWith('callout:') && url.contains('/query')) {
-                String soql = EncodingUtil.urlDecode(url.substringAfter('q='), 'UTF-8');
-                res.setStatusCode(200);
-                res.setBody(JSON.serialize(new Map<String, Object>{ 'done' => true, 'records' => rest.query(soql) }));
-                return res;
-            }
-            if (url.startsWith('callout:')) {
-                if (req.getMethod() == 'PUT') {
-                    ingestCsv = req.getBody();
-                }
-                rest.body = '{"fields":[{"name":"Id","updateable":true},{"name":"ConditionData","updateable":true}]}';
-                return rest.respond(req);
-            }
-            if (url.contains('/visualforce/session')) {
-                res.setStatusCode(302);
-                res.setHeader('Location', LX + '/visualforce/recsession?sid=abc&inst=Au&retURL=x');
-            } else if (url.contains('/visualforce/recsession')) {
-                res.setStatusCode(302);
-                String shadow = firstUnsent(req, recsessionShadows);
-                res.setHeader(
-                    'Set-Cookie',
-                    shadow == null
-                        ? 'sid_Client=c1; Path=/; Expires=Sat, 26 Sep 2027 21:00:00 GMT, sid=LXSID; Path=/; Secure'
-                        : shadow + '=s1; Path=/'
-                );
-            } else if (url.endsWith('/one/one.app')) {
-                res.setStatusCode(200);
-                String shadow = firstUnsent(req, oneAppShadows);
-                res.setHeader('Set-Cookie', shadow == null ? '__Host-ERIC_PROD-1=CSRF%3D1; Path=/; Secure' : shadow + '=a1; Path=/');
-                res.setBody(
-                    'x%22app%22%3A%22one%3Aone%22%2C%22fwuid%22%3A%22FW123%22%2C%22loaded%22%3A%7B' +
-                    '%22APPLICATION%40markup%3A%2F%2Fone%3Aone%22%3A%22APP456%22%7D'
-                );
-            } else if (url.contains('/aura')) {
-                lastAuraRequest = EncodingUtil.urlDecode(req.getBody(), 'UTF-8');
-                lastAuraCookie = req.getHeader('Cookie');
-                auraPosts++;
-                res.setStatusCode(200);
-                res.setBody(auraReply());
-            }
-            return res;
-        }
-
-        String auraReply() {
-            if (createReturn != null && !lastAuraRequest.contains('ACTION$getRuleset')) {
-                return createReturn;
-            }
-            Map<String, Object> message = (Map<String, Object>) JSON.deserializeUntyped(
-                lastAuraRequest.substringBetween('message=', '&aura.context=')
-            );
-            List<Object> replies = new List<Object>();
-            for (Object raw : (List<Object>) message.get('actions')) {
-                Map<String, Object> action = (Map<String, Object>) raw;
-                replies.add(
-                    new Map<String, Object>{
-                        'id' => action.get('id'),
-                        'state' => failReads ? 'ERROR' : 'SUCCESS',
-                        'returnValue' => valueFor((String) action.get('descriptor'), (Map<String, Object>) action.get('params'))
-                    }
-                );
-            }
-            return JSON.serialize(new Map<String, Object>{ 'actions' => replies });
-        }
-
-        Map<String, Object> valueFor(String descriptor, Map<String, Object> params) {
-            Map<String, Object> value = new Map<String, Object>();
-            if (descriptor.endsWith('getRuleset')) {
-                value.put('RulesetExists', existingRules == 0 ? 'false' : 'true');
-                if (existingRules > 0) {
-                    value.put('RulesetId', rulesetId);
-                    value.put('RuleCount', String.valueOf(existingRules));
-                    value.put('AllRulesData', allRules);
-                }
-            } else if (descriptor.endsWith('editRule')) {
-                editedRules.add((String) params.get('ruleApiName'));
-                value.put('RulesetId', rulesetId);
-            } else {
-                String ruleJson = (String) params.get('ruleJsonString');
-                createdRules.add((String) ((Map<String, Object>) JSON.deserializeUntyped(ruleJson)).get('SequenceNumber'));
-                value.put('RulesetId', rulesetId);
-            }
-            return value;
-        }
-    }
-
     /** @description Single-rule scenario: session hand-off, one createRules, source apiName stripped. */
     @IsTest
     static void createsRuleThroughAura() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             Test.setMock(HttpCalloutMock.class, mock);
             Test.startTest();
             String rid = new WD_RemoteOrgPort('WD_X', 'TOKEN', '68.0', MY).mintScenarioRule('1axAu0000000001AAA', ONE_RULE);
@@ -188,7 +50,7 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void createsEveryRuleInOrder() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             Test.setMock(HttpCalloutMock.class, mock);
             Test.startTest();
             String rid = WD_LightningRuleMinter.createScenarioRule(MY, 'TOKEN', '1axAu0000000001AAA', TWO_RULES);
@@ -202,7 +64,7 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void resumesAfterPartialSave() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
             Test.setMock(HttpCalloutMock.class, mock);
             Test.startTest();
@@ -216,7 +78,7 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void learnsCookiesThatShadowSession() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.recsessionShadows.add('NewConsent');
             mock.oneAppShadows.add('AppPref');
             Test.setMock(HttpCalloutMock.class, mock);
@@ -234,7 +96,7 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void givesUpWhenSidNeverArrives() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.recsessionShadows.addAll(new List<String>{ 'C1', 'C2', 'C3', 'C4' });
             Test.setMock(HttpCalloutMock.class, mock);
             String message;
@@ -253,7 +115,7 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void surfacesCreateRulesProblems() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             Test.setMock(HttpCalloutMock.class, mock);
             List<String> messages = new List<String>();
             Test.startTest();
@@ -342,9 +204,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void syncEditsDifferingRule() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('false');
+            mock.allRules = WD_LightningMock.compiledRule('false');
             Test.setMock(HttpCalloutMock.class, mock);
             Test.startTest();
             String outcome = WD_LightningRuleMinter.syncScenarioRules(MY, 'TOKEN', SCENARIO, ONE_RULE);
@@ -375,7 +237,7 @@ private class WD_LightningRuleMinterTest {
             }
         };
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
             mock.allRules = JSON.serialize(new Map<String, Object>{ '9QaAu0000000001AAA' => compiled });
             Test.setMock(HttpCalloutMock.class, mock);
@@ -396,9 +258,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void syncKeepsMatchingRulesAndAppendsMissing() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('true');
+            mock.allRules = WD_LightningMock.compiledRule('true');
             Test.setMock(HttpCalloutMock.class, mock);
             Test.startTest();
             String same = WD_LightningRuleMinter.syncScenarioRules(MY, 'TOKEN', SCENARIO, ONE_RULE);
@@ -411,38 +273,14 @@ private class WD_LightningRuleMinterTest {
         }
     }
 
-    /** @description No Ruleset yet falls back to createRules; more target rules than source is refused. */
-    @IsTest
-    static void syncCreatesOrRefusesExtraRules() {
-        System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
-            Test.setMock(HttpCalloutMock.class, mock);
-            String message;
-            Test.startTest();
-            String created = WD_LightningRuleMinter.syncScenarioRules(MY, 'TOKEN', SCENARIO, ONE_RULE);
-            mock.existingRules = 2;
-            mock.allRules = JSON.serialize(
-                new Map<String, Object>{ 'a' => new Map<String, Object>{ 'ruleSequenceNumber' => 1 }, 'b' => new Map<String, Object>{ 'ruleSequenceNumber' => 2 } }
-            );
-            try {
-                WD_LightningRuleMinter.syncScenarioRules(MY, 'TOKEN', SCENARIO, ONE_RULE);
-            } catch (WD_Types.AppException ex) {
-                message = ex.getMessage();
-            }
-            Test.stopTest();
-            System.assertEquals('created-rule 9QwAu0000000001AAA', created);
-            System.assert(message != null && message.contains('target has 2 rules, source has 1'), message);
-            System.assertEquals(0, mock.editedRules.size());
-        }
-    }
 
     /** @description Rule reads go READ_BATCH scenarios per Aura request and use the ConditionData key shape. */
     @IsTest
     static void readsRuleKeysInBatches() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('true');
+            mock.allRules = WD_LightningMock.compiledRule('true');
             Test.setMock(HttpCalloutMock.class, mock);
             List<String> ids = new List<String>();
             for (Integer i = 0; i < WD_LightningRuleMinter.READ_BATCH + 5; i++) {
@@ -465,7 +303,7 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void flagsOnlyRulesTheTargetSaysDoNotExist() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.failReads = true;
             Test.setMock(HttpCalloutMock.class, mock);
             WD_RemoteOrgPort port = new WD_RemoteOrgPort('WD_X', 'TOKEN', '68.0', MY);
@@ -481,7 +319,7 @@ private class WD_LightningRuleMinterTest {
             mock.failReads = false;
             WD_BreCompiler.markStaleStepLightning(port, new List<Map<String, Object>>{ missing });
             mock.existingRules = 1;
-            mock.allRules = compiledRule('true');
+            mock.allRules = WD_LightningMock.compiledRule('true');
             WD_BreCompiler.markStaleStepLightning(port, new List<Map<String, Object>>{ matching });
             Test.stopTest();
             System.assertEquals(null, failed.get(stale));
@@ -519,9 +357,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void compareFlagsStaleLightningRule() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('false');
+            mock.allRules = WD_LightningMock.compiledRule('false');
             Test.setMock(HttpCalloutMock.class, mock);
             Map<String, Object> stale = new Map<String, Object>{ 'Id' => SCENARIO, 'ScenarioRuleId' => '9QwAu0000000001AAA', 'ConditionData' => ONE_RULE };
             Map<String, Object> current = new Map<String, Object>{
@@ -538,6 +376,7 @@ private class WD_LightningRuleMinterTest {
             WD_BreCompiler.markStaleLightning(new WD_TestMock(), new List<Map<String, Object>>{ current });
             Test.stopTest();
             System.assertEquals(true, stale.get('_breMismatch'));
+            System.assertEquals(1, stale.get(WD_RuleText.RULES_PREFIX + 'ConditionData'));
             System.assertEquals(false, current.containsKey('_breMismatch'));
             System.assertEquals(false, unbound.containsKey('_breMismatch'));
             System.assertEquals(1, mock.auraPosts);
@@ -548,9 +387,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void bindRemoteResavesBoundRule() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('false');
+            mock.allRules = WD_LightningMock.compiledRule('false');
             mock.rest.byObject.put(
                 'scenario',
                 new List<Map<String, Object>>{ new Map<String, Object>{ 'Id' => SCENARIO, 'ScenarioRuleId' => '9QwAu0000000001AAA' } }
@@ -573,8 +412,8 @@ private class WD_LightningRuleMinterTest {
             System.assertEquals('Updated', item.Deploy_Status__c);
             System.assertEquals('Lightning rule rebuilt-rule 1 edited, 0 added', item.Deploy_Message__c);
             System.assertEquals(new List<String>{ 'DFO_TGT_RS_Rule_1' }, mock.editedRules);
-            System.assert(mock.ingestCsv != null && mock.ingestCsv.contains('DFO_TGT_RS_Rule_1'), mock.ingestCsv);
-            System.assertEquals(false, mock.ingestCsv.contains('DFO_1axSRC_RS'), 'source apiName must not reach the target');
+            System.assert(mock.savedBody != null && mock.savedBody.contains('DFO_TGT_RS_Rule_1'), mock.savedBody);
+            System.assertEquals(false, mock.savedBody.contains('DFO_1axSRC_RS'), 'source apiName must not reach the target');
         }
     }
 
@@ -582,7 +421,7 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void bindRemoteMintsUnboundRule() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.rest.byObject.put('scenario', new List<Map<String, Object>>{ new Map<String, Object>{ 'Id' => SCENARIO } });
             Test.setMock(HttpCalloutMock.class, mock);
             WD_TestMock source = new WD_TestMock();
@@ -603,9 +442,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void singleRowReuseResavesRule() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('false');
+            mock.allRules = WD_LightningMock.compiledRule('false');
             mock.rest.byObject.put(
                 'scenario',
                 new List<Map<String, Object>>{ new Map<String, Object>{ 'Id' => SCENARIO, 'ScenarioRuleId' => '9QwAu0000000001AAA' } }
@@ -618,7 +457,7 @@ private class WD_LightningRuleMinterTest {
             Test.setMock(HttpCalloutMock.class, mock);
             Test.startTest();
             String token = WD_BreCompiler.syncScenario(new WD_RemoteOrgPort('WD_X', 'TOKEN', '68.0', MY), SCENARIO, ONE_RULE);
-            mock.allRules = compiledRule('true');
+            mock.allRules = WD_LightningMock.compiledRule('true');
             String unchanged = WD_BreCompiler.syncScenario(new WD_RemoteOrgPort('WD_X', 'TOKEN', '68.0', MY), SCENARIO, ONE_RULE);
             Test.stopTest();
             System.assertEquals('rebuilt-rule 1 edited, 0 added', token);
@@ -632,9 +471,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void stepSyncTargetsStepAndResumeFlag() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('false');
+            mock.allRules = WD_LightningMock.compiledRule('false');
             Test.setMock(HttpCalloutMock.class, mock);
             WD_RemoteOrgPort port = new WD_RemoteOrgPort('WD_X', 'TOKEN', '68.0', MY);
             Test.startTest();
@@ -656,9 +495,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void compareFlagsStaleStepRules() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('false');
+            mock.allRules = WD_LightningMock.compiledRule('false');
             Test.setMock(HttpCalloutMock.class, mock);
             Map<String, Object> step = new Map<String, Object>{
                 'Id' => STEP,
@@ -688,9 +527,9 @@ private class WD_LightningRuleMinterTest {
     @IsTest
     static void executionRuleUpdateResavesStepRule() {
         System.runAs(admin()) {
-            LightningMock mock = new LightningMock();
+            WD_LightningMock mock = new WD_LightningMock();
             mock.existingRules = 1;
-            mock.allRules = compiledRule('false');
+            mock.allRules = WD_LightningMock.compiledRule('false');
             Test.setMock(HttpCalloutMock.class, mock);
             WD_GraphExtractor.Graph src = new WD_GraphExtractor.Graph();
             src.steps.add(new Map<String, Object>{ 'Id' => '0qDAw0000000009AAA', 'ExecuteOnConditionData' => ONE_RULE });

@@ -361,7 +361,12 @@
                                                     <td><span class={row.changeClass}>{row.changeType}</span></td>
                                                     <td>{row.kind}</td>
                                                     <td>{row.swimlane}</td>
-                                                    <td class="wd-name">{row.recordName}</td>
+                                                    <td class="wd-name">
+                                                        {row.recordName}
+                                                        <template if:true={row.ruleWarning}>
+                                                            <p class="wd-rule-warn">{row.ruleWarning}</p>
+                                                        </template>
+                                                    </td>
                                                     <td class="wd-muted">{row.differingFields}</td>
                                                 </tr>
                                             </template>

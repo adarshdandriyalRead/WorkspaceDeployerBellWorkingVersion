@@ -776,13 +776,13 @@ public with sharing class WD_DiffEngine {
 			return;
 		}
 		if (stale && !jsonDiffers) {
-			seed.note(staleNote(field, seed.tgtRow));
+			seed.note(staleNote(field, seed.tgtRow) + WD_RuleText.extraRules(field, leftRaw, seed.tgtRow));
 		} else if (want.isEmpty()) {
-			seed.note(field + ' JSON differs');
+			seed.note(WD_RuleText.noSourceRule(field, seed.tgtRow));
 		} else if (want == have && !logicDiffers) {
-			seed.note(categoryNote(srcCategories, tgtCategories));
+			seed.note(categoryNote(srcCategories, tgtCategories) + WD_RuleText.extraRules(field, leftRaw, seed.tgtRow));
 		} else {
-			seed.note(conditionNote(want, have, leftRaw, rightRaw));
+			seed.note(conditionNote(want, have, leftRaw, rightRaw) + WD_RuleText.extraRules(field, leftRaw, seed.tgtRow));
 		}
 		addRow(seed);
 	}

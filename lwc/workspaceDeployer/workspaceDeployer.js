@@ -813,7 +813,10 @@ export default class WorkspaceDeployer extends NavigationMixin(LightningElement)
     }
 
     get previewRows() {
-        return (this.preview && this.preview.moving) || [];
+        return ((this.preview && this.preview.moving) || []).map((row) => {
+            const found = /Target has \d+ compiled rules, source has \d+: [^.]*\./.exec(row.notes || "");
+            return { ...row, ruleWarning: found ? found[0] : null };
+        });
     }
 
     get impliedRows() {

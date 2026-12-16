@@ -27,6 +27,8 @@ public with sharing class WD_DecompGraph {
 		'ListMappingGroup.Global_Key__c FROM ' +
 		CHILD_OBJECT +
 		' ORDER BY Name';
+	// Lightning session hand-off before the first condition editor read.
+	static final Integer SESSION_CALLOUTS = 8;
 	static final Map<String, String> CODE_FIELDS = new Map<String, String>{
 		'SourceProductId' => 'SourceProduct.ProductCode',
 		'SourceProductClassificationId' => 'SourceProductClassification.Code',
@@ -53,6 +55,8 @@ public with sharing class WD_DecompGraph {
 		public String condition;
 		/** @description Compiled condition ruleset name, blank when none. */
 		public String ruleSet;
+		/** @description True when the compiled condition read from the org differs from ConditionData. */
+		public Boolean staleRule = false;
 		/** @description Source product code (blank when the source is a classification). */
 		public String sourceProductCode;
 		/** @description Source classification code. */
@@ -193,6 +197,47 @@ public with sharing class WD_DecompGraph {
 			}
 		}
 		return snap;
+	}
+
+	/**
+	 * @description Flags rules whose compiled condition, read through the condition editor, differs from their
+	 * ConditionData. Best effort: when the rules cannot be read, nothing is flagged.
+	 * @param port Org port
+	 * @param rules Rules of that org
+	 */
+	public static void markStaleRules(WD_OrgPort port, List<Rule> rules) {
+		Map<String, Rule> byId = compiledById(rules);
+		if (!canRead(port, byId.size())) {
+			return;
+		}
+		Map<String, List<String>> compiled;
+		try {
+			compiled = ((WD_LightningRules) port).lightningRuleKeys(new List<String>(byId.keySet()), false);
+		} catch (Exception ex) {
+			BellLogger.warn('WD_DecompGraph', 'Compiled condition check skipped: ' + ex.getMessage(), null, ex);
+			return;
+		}
+		for (String recId : compiled == null ? new Set<String>() : compiled.keySet()) {
+			Rule one = byId.get(recId);
+			if (one != null && compiled.get(recId) != WD_LightningRuleMinter.conditionKeys(one.condition)) {
+				one.staleRule = true;
+			}
+		}
+	}
+
+	static Map<String, Rule> compiledById(List<Rule> rules) {
+		Map<String, Rule> byId = new Map<String, Rule>();
+		for (Rule one : rules) {
+			if (one.compiled() && String.isNotBlank(one.condition)) {
+				byId.put(one.id, one);
+			}
+		}
+		return byId;
+	}
+
+	static Boolean canRead(WD_OrgPort port, Integer rules) {
+		Integer needed = rules / WD_LightningRuleMinter.READ_BATCH + 1 + SESSION_CALLOUTS;
+		return rules > 0 && port instanceof WD_LightningRules && Limits.getLimitCallouts() - Limits.getCallouts() >= needed;
 	}
 
 	@TestVisible

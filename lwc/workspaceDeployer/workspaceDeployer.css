@@ -978,6 +978,13 @@ button.wd-kpi:disabled {
     color: var(--wd-slate);
 }
 
+.wd-rule-warn {
+    margin: 0.25rem 0 0;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #ba0517;
+}
+
 .wd-notes {
     min-width: 12rem;
     max-width: 26rem;

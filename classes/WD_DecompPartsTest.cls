@@ -169,4 +169,37 @@ private class WD_DecompPartsTest {
             );
         }
     }
+
+    @IsTest
+    static void staleCompiledConditionIsRecompiled() {
+        System.runAs(WD_DecompDeployerTest.admin()) {
+            WD_DecompDeployerTest.FakeOrg matching = WD_DecompDeployerTest.target();
+            matching.rules[0].put('ConditionData', WD_DecompDeployerTest.COND_SRC);
+            matching.rules[0].put('Priority', 2);
+            matching.children[0].put('Global_Key__c', 'cgk-3');
+            matching.children[0].put('CalculationMethod', null);
+            WD_DecompPlanner.Plan unread = modify(matching);
+            matching.failRuleRead = true;
+            WD_DecompPlanner.Plan failed = modify(matching);
+            matching.failRuleRead = false;
+            matching.ruleKeys = new Map<String, List<String>>{
+                WD_DecompDeployerTest.T3 => new List<String>{ '1|stitags_y|equals|supplementalorder' }
+            };
+            WD_DecompPlanner.Plan stale = modify(matching);
+            System.assert(unread == null || unread.condition == null, 'no compiled rules read: nothing to recompile');
+            System.assert(failed == null || failed.condition == null, 'a failed read flags nothing');
+            System.assert(String.join(stale.actions, ' ').contains('does not match its condition'), stale.actions);
+            System.assertNotEquals(null, stale.condition);
+            System.assertEquals(null, stale.oldCondition, 'the JSON is not rewritten');
+        }
+    }
+
+    static WD_DecompPlanner.Plan modify(WD_DecompDeployerTest.FakeOrg tgt) {
+        WD_DecompPlanner.Result res = WD_DecompPlanner.build(
+            scope(WD_Constants.CONTEXT_MODE_MODIFY, new Map<String, Set<String>>()),
+            WD_DecompDeployerTest.source(),
+            tgt
+        );
+        return WD_DecompDeployerTest.byName(res, 'Same Rule');
+    }
 }

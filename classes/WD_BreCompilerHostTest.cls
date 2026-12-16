@@ -117,6 +117,33 @@ private class WD_BreCompilerHostTest {
 	}
 
 	@IsTest
+	static void directEditRefusesMultiRuleScenarios() {
+		System.runAs(new User(Id = UserInfo.getUserId())) {
+			FakeStore fake = install();
+			Id scenario = fid('a0S', 7);
+			Id ruleset = fid('a0R', 7);
+			Id version = fid('a0V', 7);
+			fake.scenario(scenario, ruleset);
+			fake.answer(
+				'FROM RuleVersion WHERE RulesetVersionId = \'' + version + '\' LIMIT 2',
+				new List<Map<String, Object>>{ new Map<String, Object>{ 'Id' => fid('a0W', 7) }, new Map<String, Object>{ 'Id' => fid('a0W', 8) } }
+			);
+			fake.graph(ruleset, version, fid('a0W', 7), fid('a0N', 7), ONE_VD, 'DFO_r7_RS', true);
+			String rule = one().substringAfter('"Rules":[').removeEnd(']}');
+			String twoRules = '{"apiName":"DFO_src_RS","Rules":[' + rule + ',' + rule.replace('Rule_1', 'Rule_2') + ']}';
+
+			Test.startTest();
+			String targetHasTwo = WD_BreCompiler.syncScenario(new HostPort(), String.valueOf(scenario), one());
+			String sourceHasTwo = WD_BreCompiler.syncScenario(new HostPort(), String.valueOf(scenario), twoRules);
+			Test.stopTest();
+
+			System.assert(targetHasTwo.startsWith('compile-error') && targetHasTwo.contains('source has 1, target has 2'), targetHasTwo);
+			System.assert(sourceHasTwo.contains('source has 2'), sourceHasTwo);
+			System.assertEquals(0, fake.count('update'));
+		}
+	}
+
+	@IsTest
 	static void rebuildCreatesCriteriaAndDropsExtras() {
 		FakeStore fake = install();
 		Id scenario = fid('a0S', 2);

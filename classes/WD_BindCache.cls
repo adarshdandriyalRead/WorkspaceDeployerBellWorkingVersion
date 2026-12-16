@@ -24,16 +24,19 @@ public with sharing class WD_BindCache {
 	public static Boolean deferredRules(WD_OrgPort port) {
 		return port != null && port.isHost() && port instanceof WD_LightningRules;
 	}
-	/** @description Session hand-off (up to 4) + getRuleset + two createRules. */
+	/**
+	 * @description Session hand-off (up to 4) + getRuleset + two createRules or editRule, a deleteRule and the read-back
+	 * after it, and putting the old ConditionData back when the rule step fails.
+	 */
 	@TestVisible
-	static Integer mintCalloutReserve = 8;
+	static Integer mintCalloutReserve = 11;
 
 	/**
-	 * @description Bulk-updates ConditionData on existing target rows only.
+	 * @description Updates ConditionData on existing target rows only, then syncs each row's Lightning rule.
 	 * @param source Source org (ConditionData)
 	 * @param target Remote target
 	 * @param items Bind-only diff rows
-	 * @return Ingest error or null
+	 * @return Update error or null
 	 */
 	public static String bindRemote(WD_OrgPort source, WD_RemoteOrgPort target, List<WD_Diff_Item__c> items) {
 		if (items == null || items.isEmpty()) {
@@ -60,7 +63,7 @@ public with sharing class WD_BindCache {
 			? new Map<String, Map<String, Object>>()
 			: rowsById(
 				  target,
-				  'SELECT Id, ScenarioRuleId FROM ProductFulfillmentScenario WHERE Id IN ' +
+				  'SELECT Id, ScenarioRuleId, ConditionData FROM ProductFulfillmentScenario WHERE Id IN ' +
 				  WD_RecordUtil.inClause(targetIds)
 			  );
 		List<Map<String, Object>> updates = new List<Map<String, Object>>();
@@ -86,14 +89,15 @@ public with sharing class WD_BindCache {
 			String body = withApiNames(stripped, apiByRuleset.get(WD_RecordUtil.id15(rulesetId)));
 			updates.add(new Map<String, Object>{ 'Id' => item.Target_Id__c, 'ConditionData' => body });
 		}
+		// Synchronous on purpose: a Bulk job can outlast the poll and still land, leaving new JSON on old rules.
+		List<Map<String, Object>> saved;
 		try {
-			if (!updates.isEmpty()) {
-				target.ingestMany('ProductFulfillmentScenario', 'update', updates);
-			}
+			saved = target.saveMany('ProductFulfillmentScenario', updates, false);
 		} catch (Exception ex) {
 			failOpen(items, writeByItem, 'compile-error: ' + ex.getMessage());
 			return ex.getMessage();
 		}
+		failRefused(items, writeByItem, refusedById(updates, saved));
 		Map<String, String> pointers = pointersOf(target, writeByItem.values());
 		Integer minted = 0;
 		for (WD_Diff_Item__c item : items) {
@@ -122,8 +126,12 @@ public with sharing class WD_BindCache {
 				item.Deploy_Status__c = 'Updated';
 				item.Deploy_Message__c = 'Lightning rule ' + outcome;
 			} catch (Exception ex) {
+				Map<String, Object> old = new Map<String, Object>{
+					'ConditionData' => byTarget.get(item.Target_Id__c).get('ConditionData')
+				};
 				item.Deploy_Status__c = 'Error';
-				item.Deploy_Message__c = 'Lightning rule compile-error: ' + ex.getMessage();
+				item.Deploy_Message__c = 'Lightning rule compile-error: ' + ex.getMessage() +
+					WD_RuleRestore.afterFailure(target, WD_RuleRestore.kept('ProductFulfillmentScenario', writeId, old));
 			}
 		}
 		return null;
@@ -216,6 +224,28 @@ public with sharing class WD_BindCache {
 			}
 		}
 		return out;
+	}
+
+	static Map<String, String> refusedById(List<Map<String, Object>> updates, List<Map<String, Object>> saved) {
+		Map<String, String> refused = new Map<String, String>();
+		for (Integer i = 0; i < updates.size(); i++) {
+			Map<String, Object> result = i < saved.size() ? saved[i] : null;
+			if (result == null || result.get('success') != true) {
+				String why = result == null ? 'no result returned' : String.valueOf(result.get('message'));
+				refused.put(String.valueOf(updates[i].get('Id')), why);
+			}
+		}
+		return refused;
+	}
+
+	static void failRefused(List<WD_Diff_Item__c> items, Map<Id, String> pending, Map<String, String> refused) {
+		for (WD_Diff_Item__c item : items) {
+			String why = refused.get(pending.get(item.Id));
+			if (why != null && String.isBlank(item.Deploy_Status__c)) {
+				item.Deploy_Status__c = 'Error';
+				item.Deploy_Message__c = 'Lightning rule compile-error: update ProductFulfillmentScenario: ' + why;
+			}
+		}
 	}
 
 	static void failOpen(List<WD_Diff_Item__c> items, Map<Id, String> pending, String message) {
